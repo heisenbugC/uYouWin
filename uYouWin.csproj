@@ -80,6 +80,27 @@
   <PropertyGroup>
     <SignManifests>true</SignManifests>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">
+    <OutputPath>bin\x64\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <DebugType>pdbonly</DebugType>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>7.3</LangVersion>
+    <ErrorReport>prompt</ErrorReport>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
+    <DebugSymbols>true</DebugSymbols>
+    <OutputPath>bin\x64\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <DebugType>full</DebugType>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>7.3</LangVersion>
+    <ErrorReport>prompt</ErrorReport>
+  </PropertyGroup>
   <ItemGroup>
     <Reference Include="netstandard" />
     <Reference Include="System" />
@@ -97,12 +118,17 @@
     <Reference Include="WindowsBase" />
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
+    <Reference Include="System.Runtime.WindowsRuntime">
+      <HintPath>$(PkgSystem_Runtime_WindowsRuntime)\ref\netstandard2.0\System.Runtime.WindowsRuntime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </ApplicationDefinition>
+    <Compile Include="Controls\InfoBar.cs" />
     <Compile Include="Models\AppPreferences.cs" />
     <Compile Include="Models\ArchiveImportResult.cs" />
     <Compile Include="Models\Channel.cs" />
@@ -111,6 +137,7 @@
     <Compile Include="Models\PlaybackResource.cs" />
     <Compile Include="Models\PlaybackSettings.cs" />
     <Compile Include="Models\Playlist.cs" />
+    <Compile Include="Models\ChannelPost.cs" />
     <Compile Include="Models\SearchHistoryEntry.cs" />
     <Compile Include="Models\Subscription.cs" />
     <Compile Include="Models\SubtitleTrack.cs" />
@@ -131,7 +158,13 @@
     <Compile Include="Services\Invidious\InvidiousService.cs" />
     <Compile Include="Services\Invidious\InvidiousServiceInterface.cs" />
     <Compile Include="Services\Library\LibraryService.cs" />
+    <Compile Include="Services\Library\RemotePlaylistSaveService.cs" />
     <Compile Include="Services\Library\LibraryServiceInterface.cs" />
+    <Compile Include="Services\Localization\LocalizationService.cs" />
+    <Compile Include="Services\Localization\LocExtension.cs" />
+    <Compile Include="Services\Localization\LocalizationService.Static.cs" />
+    <Compile Include="Services\Localization\LocalizationService.Settings.cs" />
+    <Compile Include="Services\Localization\LocalizationService.Dynamic.cs" />
     <Compile Include="Services\Playback\Fmp4\Fmp4StreamReader.cs" />
     <Compile Include="Services\Playback\Fmp4\Fmp4TrackParser.cs" />
     <Compile Include="Services\Playback\Fmp4\Fmp4Types.cs" />
@@ -158,6 +191,7 @@
     <Compile Include="Services\YouTube\YouTubeApiClient.cs" />
     <Compile Include="Services\YouTube\YouTubeApiException.cs" />
     <Compile Include="Services\YouTube\YouTubeApiService.cs" />
+    <Compile Include="Services\YouTube\YouTubeChannelPostsService.cs" />
     <Compile Include="Services\YouTube\YouTubeApiServiceInterface.cs" />
     <Compile Include="Services\YouTube\YouTubeApiSettingsStore.cs" />
     <Compile Include="ViewModels\AsyncRelayCommand.cs" />
@@ -175,11 +209,15 @@
     <Compile Include="Views\HistoryPage.xaml.cs">
       <DependentUpon>HistoryPage.xaml</DependentUpon>
     </Compile>
+    <Compile Include="Views\BoundedImageConverter.cs" />
     <Compile Include="Views\HomePage.xaml.cs">
       <DependentUpon>HomePage.xaml</DependentUpon>
     </Compile>
     <Compile Include="Views\PlaylistPage.xaml.cs">
       <DependentUpon>PlaylistPage.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Views\RemotePlaylistPage.xaml.cs">
+      <DependentUpon>RemotePlaylistPage.xaml</DependentUpon>
     </Compile>
     <Compile Include="Views\SettingsPage.xaml.cs">
       <DependentUpon>SettingsPage.xaml</DependentUpon>
@@ -204,6 +242,12 @@
       <DependentUpon>MainWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
+    <Page Include="Resources\TabStyles.xaml">
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Resources\InfoBar.xaml">
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
     <Page Include="Views\ChannelPage.xaml">
       <Generator>MSBuild:Compile</Generator>
     </Page>
@@ -221,6 +265,9 @@
     </Page>
     <Page Include="Views\PlaylistPage.xaml">
       <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Views\RemotePlaylistPage.xaml">
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="Views\SettingsPage.xaml">
@@ -254,25 +301,59 @@
       <Generator>ResXFileCodeGenerator</Generator>
       <LastGenOutput>Resources.Designer.cs</LastGenOutput>
     </EmbeddedResource>
+    <None Include="AGENTS.md" />
+    <None Include="CHANGELOG.md" />
     <None Include="Directory.Build.props" />
     <None Include="Directory.Build.targets" />
     <None Include="Installer\BundleRelease.targets" />
     <None Include="Installer\ReleasePayload.targets" />
+    <None Include="Plan.md" />
     <None Include="Properties\app.manifest" />
     <None Include="Properties\Settings.settings">
       <Generator>SettingsSingleFileGenerator</Generator>
       <LastGenOutput>Settings.Designer.cs</LastGenOutput>
     </None>
     <None Include="README.md" />
+    <None Include="Resources\ModernWpf.InfoBar.LICENSE.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="Tests\Inspect-ToolkitLayout.ps1" />
+    <None Include="Tests\HomeSubscriptionsRegression.cs.txt" />
+    <None Include="Tests\Run-HomeSubscriptionsRegression.ps1" />
+    <None Include="Tests\LocalizationRegression.cs.txt" />
+    <None Include="Tests\Run-LocalizationRegression.ps1" />
+    <None Include="Tests\BackgroundPlaybackRegression.cs.txt" />
+    <None Include="Tests\PlaybackQualityRegression.cs.txt" />
+    <None Include="Tests\ChannelPlaylistRegression.cs.txt" />
+    <None Include="Tests\MemoryProfile.cs.txt" />
+    <None Include="Tests\PlaybackMemoryProbe.cs.txt" />
+    <None Include="Tests\PlaybackRegression.cs.txt" />
+    <None Include="Tests\PlaybackViewModelRegression.cs.txt" />
+    <None Include="Tests\Measure-Memory.ps1" />
+    <None Include="Tests\Run-BackgroundPlaybackRegression.ps1" />
+    <None Include="Tests\Run-PlaybackQualityRegression.ps1" />
+    <None Include="Tests\Run-ChannelPlaylistRegression.ps1" />
+    <None Include="Tests\Run-PlaybackMemoryProbe.ps1" />
+    <None Include="Tests\Run-PlaybackRegression.ps1" />
+    <None Include="Tests\Run-PlaybackViewModelRegression.ps1" />
+    <None Include="Tests\Run-ViewportLayoutRegression.ps1" />
     <None Include="Tests\Inspect-UiResources.ps1" />
     <None Include="Tests\Invoke-NativeSurfaceRegression.ps1" />
     <None Include="Tests\NativeSurfaceProbe.manifest" />
     <None Include="Tests\Run-ApiPagingRegression.ps1" />
+    <None Include="Tests\Run-ChannelPostsRegression.ps1" />
+    <None Include="Tests\ChannelFilterRegression.cs.txt" />
+    <None Include="Tests\CommentPagingRegression.cs.txt" />
+    <None Include="Tests\Run-ChannelFilterRegression.ps1" />
+    <None Include="Tests\Run-CommentPagingRegression.ps1" />
     <None Include="Tests\Run-DiskCacheRegression.ps1" />
     <None Include="Tests\Run-FeatureRegression.ps1" />
     <None Include="Tests\Run-NativeSurfaceRegression.ps1" />
     <None Include="Tests\Run-PresentationRegression.ps1" />
+    <None Include="Tests\MediaScrubberRegression.cs.txt" />
+    <None Include="Tests\Run-MediaScrubberRegression.ps1" />
+    <None Include="Tests\AV1NativePlaybackProbe.cs.txt" />
+    <None Include="Tests\Run-AV1NativePlaybackProbe.ps1" />
     <None Include="Tests\Test-InstallerPayload.ps1" />
     <None Include="uYouWin_conversation.md" />
     <None Include="uYouWin_TemporaryKey.pfx" />
@@ -306,7 +387,7 @@
     <PackageReference Include="System.Runtime.InteropServices.WindowsRuntime">
       <Version>4.3.0</Version>
     </PackageReference>
-    <PackageReference Include="System.Runtime.WindowsRuntime">
+    <PackageReference Include="System.Runtime.WindowsRuntime" GeneratePathProperty="true">
       <Version>4.6.0</Version>
     </PackageReference>
     <PackageReference Include="System.Runtime.WindowsRuntime.UI.Xaml">
@@ -366,4 +447,21 @@
     </PublishFile>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <Target Name="EnsureWinRTManifestBuildInputs" BeforeTargets="_GetUWPAppPayload" Condition="'$(AssemblyName)' == 'uYouWin'">
+    <PropertyGroup>
+      <ManifestTool Condition="('$(ManifestTool)' == '' Or !Exists('$(ManifestTool)')) And '$(PkgMicrosoft_Toolkit_Win32_UI_SDK)' != '' And Exists('$(PkgMicrosoft_Toolkit_Win32_UI_SDK)\tools\mt.exe')">$(PkgMicrosoft_Toolkit_Win32_UI_SDK)\tools\mt.exe</ManifestTool>
+      <ManifestTool Condition="('$(ManifestTool)' == '' Or !Exists('$(ManifestTool)')) And '$(NuGetPackageRoot)' != '' And Exists('$(NuGetPackageRoot)\microsoft.toolkit.win32.ui.sdk\6.1.2\tools\mt.exe')">$(NuGetPackageRoot)\microsoft.toolkit.win32.ui.sdk\6.1.2\tools\mt.exe</ManifestTool>
+    </PropertyGroup>
+    <XmlPeek XmlInputPath="$(MSBuildProjectExtensionsPath)uYouWin.csproj.nuget.g.props"
+             Query="/*[local-name()='Project']/*[local-name()='PropertyGroup']/*[local-name()='PkgMicrosoft_Toolkit_Win32_UI_SDK']/text()"
+             Condition="('$(ManifestTool)' == '' Or !Exists('$(ManifestTool)')) And Exists('$(MSBuildProjectExtensionsPath)uYouWin.csproj.nuget.g.props')">
+      <Output TaskParameter="Result" PropertyName="_WinRTManifestPackagePath" />
+    </XmlPeek>
+    <PropertyGroup>
+      <ManifestTool Condition="('$(ManifestTool)' == '' Or !Exists('$(ManifestTool)')) And '$(_WinRTManifestPackagePath)' != '' And Exists('$(_WinRTManifestPackagePath)\tools\mt.exe')">$(_WinRTManifestPackagePath)\tools\mt.exe</ManifestTool>
+      <IntDir Condition="'$(IntDir)' == '' And '$(IntermediateOutputPath)' != '' And !$([System.IO.Path]::IsPathRooted('$(IntermediateOutputPath)'))">$([MSBuild]::EnsureTrailingSlash('$(IntermediateOutputPath)'))</IntDir>
+      <IntDir Condition="'$(IntDir)' == ''">obj\$(Platform)\$(Configuration)\</IntDir>
+    </PropertyGroup>
+    <Error Condition="'$(ManifestTool)' == '' Or !Exists('$(ManifestTool)')" Text="The Microsoft.Toolkit.Win32.UI.SDK 6.1.2 manifest tool (tools\mt.exe) was not found. Restore NuGet packages and rebuild." />
+  </Target>
 </Project>

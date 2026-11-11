@@ -1,0 +1,101 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <ControlTemplate x:Key="PageTabControlTemplate" TargetType="TabControl">
+        <Grid KeyboardNavigation.TabNavigation="Local">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TabPanel Grid.Row="0" IsItemsHost="True"
+                      KeyboardNavigation.TabIndex="1" />
+            <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1"
+                              ContentSource="SelectedContent"
+                              Margin="{TemplateBinding Padding}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              TextElement.FontSize="14" TextElement.FontWeight="Normal"
+                              TextElement.Foreground="{TemplateBinding Foreground}" />
+        </Grid>
+    </ControlTemplate>
+
+    <Style x:Key="PageTabFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Rectangle Margin="2" Stroke="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"
+                               StrokeThickness="1" StrokeDashArray="1 1" SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <ControlTemplate x:Key="PageTabItemTemplate" TargetType="TabItem">
+        <Grid Background="Transparent" SnapsToDevicePixels="True">
+            <ContentPresenter x:Name="HeaderPresenter" ContentSource="Header"
+                              Margin="{TemplateBinding Padding}"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              TextElement.FontSize="{DynamicResource PageTabHeaderFontSize}"
+                              RecognizesAccessKey="True" />
+            <Border x:Name="Underline" Height="2" VerticalAlignment="Bottom"
+                    Background="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"
+                    Visibility="Collapsed" />
+        </Grid>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
+                <Setter TargetName="HeaderPresenter" Property="TextElement.FontWeight" Value="SemiBold" />
+                <Setter TargetName="Underline" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.55" />
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <Style x:Key="PageTabItemBaseStyle" TargetType="TabItem">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Padding" Value="12,8,12,10" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource PageTabFocusVisualStyle}" />
+        <Setter Property="Template" Value="{StaticResource PageTabItemTemplate}" />
+    </Style>
+    <Style x:Key="PrimaryPageTabItemStyle" TargetType="TabItem" BasedOn="{StaticResource PageTabItemBaseStyle}">
+        <Style.Resources><sys:Double x:Key="PageTabHeaderFontSize">20</sys:Double></Style.Resources>
+    </Style>
+    <Style x:Key="SecondaryPageTabItemStyle" TargetType="TabItem" BasedOn="{StaticResource PageTabItemBaseStyle}">
+        <Style.Resources><sys:Double x:Key="PageTabHeaderFontSize">14</sys:Double></Style.Resources>
+    </Style>
+
+    <Style x:Key="PageTabControlBaseStyle" TargetType="TabControl">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="KeyboardNavigation.TabNavigation" Value="Local" />
+        <Setter Property="KeyboardNavigation.DirectionalNavigation" Value="Contained" />
+        <Setter Property="Template" Value="{StaticResource PageTabControlTemplate}" />
+    </Style>
+    <Style x:Key="PrimaryPageTabControlStyle" TargetType="TabControl" BasedOn="{StaticResource PageTabControlBaseStyle}">
+        <Setter Property="ItemContainerStyle" Value="{StaticResource PrimaryPageTabItemStyle}" />
+    </Style>
+    <Style x:Key="SecondaryPageTabControlStyle" TargetType="TabControl" BasedOn="{StaticResource PageTabControlBaseStyle}">
+        <Setter Property="ItemContainerStyle" Value="{StaticResource SecondaryPageTabItemStyle}" />
+    </Style>
+</ResourceDictionary>

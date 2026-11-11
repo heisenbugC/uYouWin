@@ -1,5 +1,7 @@
-﻿using System;
+﻿using uYouWin.Services.Localization;
+using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -36,9 +38,14 @@ namespace uYouWin.Views
         private bool _isPlaylistOpen;
         private FullScreenOverlayWindow _overlay;
         private CancellationTokenSource _detailsCancellation;
-        private static VideoPage _surfaceOwner;
+        private readonly ObservableCollection<VideoComment> _comments = new ObservableCollection<VideoComment>();
+        private readonly HashSet<string> _commentIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _completedCommentPageTokens = new HashSet<string>(StringComparer.Ordinal);
+        private string _commentsNextPageToken;
+        private bool _commentsLoading;
+        private bool _commentsHasMore;
         private bool _pageActive;
-        private Windows.UI.Xaml.Controls.MediaPlayerElement _attachedSurface;
+        private bool _hasLoaded;
 
         private static readonly BitmapImage PlayIconImage =
             new BitmapImage(new Uri("pack://application:,,,/Assets/icons/play.png"));
@@ -49,6 +56,7 @@ namespace uYouWin.Views
         public VideoPage()
         {
             InitializeComponent();
+            CommentsList.ItemsSource = _comments;
             Loaded += VideoPage_Loaded;
             Unloaded += VideoPage_Unloaded;
 
@@ -74,6 +82,13 @@ namespace uYouWin.Views
         private async void VideoPage_Loaded(object sender, RoutedEventArgs e)
         {
             _pageActive = true;
+            bool isReturn = _hasLoaded;
+            _hasLoaded = true;
+            if (isReturn && _playbackViewModel.CurrentVideo != null)
+            {
+                _video = _playbackViewModel.CurrentVideo;
+                _playlist = _playbackViewModel.Playlist;
+            }
             // 若建構函式未提供 Video，嘗試從 NavigationService 取得透過 Navigate(page, extraData) 傳遞的參數
             if (_video == null && NavigationService != null)
             {
@@ -96,8 +111,8 @@ namespace uYouWin.Views
             if (_video == null)
             {
                 MessageBox.Show(
-                    "VideoPage was opened without a Video.",
-                    "Playback Error",
+                    LocalizationService.Instance.Translate("VideoPage was opened without a Video."),
+                    LocalizationService.Instance.Translate("Playback Error"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
 
@@ -127,13 +142,14 @@ namespace uYouWin.Views
 
                 AttachVideoSurface();
 
-                // Avoid re-issuing playback if this video is already the
-                // one currently playing (e.g. user navigated back to the
-                // page for the same video); this prevents an unnecessary
-                // stream restart/stall.
-                if (_playbackViewModel.CurrentVideo?.Id != _video.Id)
+                // An explicit new queue can adopt the current stream. Return
+                // navigation keeps the active view model's video and queue.
+                if (!isReturn)
                 {
-                    await _playbackViewModel.PlayAsync(_video, _playlist);
+                    bool sameVideo = _playbackViewModel.CurrentVideo?.Id == _video.Id;
+                    if (!sameVideo || _playlist != null &&
+                        !_playbackViewModel.TryAdoptPlaylistContext(_video, _playlist))
+                        await _playbackViewModel.PlayAsync(_video, _playlist);
                 }
                 if (!_pageActive)
                     return;
@@ -145,12 +161,15 @@ namespace uYouWin.Views
                 UpdatePlayPauseIcon();
                 await LoadDetailsAsync();
             }
+            catch (OperationCanceledException)
+            {
+                // Stop or source replacement can cancel an in-flight open.
+            }
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    "Playback failed:\n\n" +
-                    ex,
-                    "Playback Error",
+                    LocalizationService.Instance.Format("Playback failed:\n\n{0}", ex),
+                    LocalizationService.Instance.Translate("Playback Error"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
             }
@@ -162,7 +181,12 @@ namespace uYouWin.Views
             _pageActive = false;
             DetachVideoSurface();
             _progressTimer.Stop();
+            DetailsProgress.IsActive = false;
             _detailsCancellation?.Cancel();
+            _detailsCancellation?.Dispose();
+            _detailsCancellation = null;
+            LoadMoreCommentsButton.IsEnabled = false;
+            LoadMoreCommentsButton.Visibility = Visibility.Collapsed;
             _overlay?.Close();
             _overlay = null;
             ControlsPopup.IsOpen = false;
@@ -212,50 +236,14 @@ namespace uYouWin.Views
             UpdatePopupLayout();
         }
 
-        private void VideoPlayerElement_Loaded(object sender, RoutedEventArgs e)
-        {
-            if (_pageActive)
-                AttachVideoSurface();
-        }
-
         private void AttachVideoSurface()
         {
-            if (!_pageActive || !VideoPlayerElement.IsLoaded || App.PlaybackService?.MediaPlayer == null)
-                return;
-            var nativeSurface = VideoPlayerElement.GetUwpInternalObject() as Windows.UI.Xaml.Controls.MediaPlayerElement;
-            if (nativeSurface == null || ReferenceEquals(_attachedSurface, nativeSurface))
-                return;
-            _surfaceOwner?.DetachVideoSurface();
-            VideoPlayerElement.Visibility = Visibility.Visible;
-            nativeSurface.SetMediaPlayer(App.PlaybackService.MediaPlayer.Player);
-            _attachedSurface = nativeSurface;
-            _surfaceOwner = this;
+            if (_pageActive) MainWindow.Instance?.ShowVideoSurface(RootGrid);
         }
 
         private void DetachVideoSurface()
         {
-            var nativeSurface = _attachedSurface;
-            _attachedSurface = null;
-            if (ReferenceEquals(_surfaceOwner, this))
-                _surfaceOwner = null;
-            try
-            {
-                // Toolkit 6.1.2 dereferences a null wrapper argument; detach through UWP instead.
-                // Do not clear the shared player's source or stop background playback.
-                nativeSurface?.SetMediaPlayer(null);
-            }
-            catch (ObjectDisposedException)
-            {
-                // The XAML Island may already have been destroyed during window shutdown.
-            }
-            catch (System.Runtime.InteropServices.COMException ex) when (ex.HResult == unchecked((int)0x80000013))
-            {
-                // RO_E_CLOSED: the native surface has already detached during teardown.
-            }
-            finally
-            {
-                VideoPlayerElement.Visibility = Visibility.Hidden;
-            }
+            MainWindow.Instance?.HideVideoSurface(RootGrid);
         }
 
         // controls:MediaPlayerElement hosts a UWP XAML Island via HwndHost,
@@ -332,15 +320,17 @@ namespace uYouWin.Views
             if (_video == null)
                 return;
 
-            VideoInfoTextBlock.Text =
-                _video.Title + "\n" +
-                _video.ChannelTitle + "\n" +
-                "Published: " + _video.PublishedAt.ToShortDateString();
+            LocalizationService.Instance.SetText(VideoInfoTextBlock, TextBlock.TextProperty,
+                "{0}\n{1}\nPublished: {2}", _video.Title, _video.ChannelTitle, _video.PublishedAt.ToShortDateString());
 
-            AudioTrackComboBox.ItemsSource = new[] { "Default" };
+            var AudioTrackComboBoxDefault = new ComboBoxItem();
+            LocalizationService.Instance.SetText(AudioTrackComboBoxDefault, ContentControl.ContentProperty, "Default");
+            AudioTrackComboBox.ItemsSource = new[] { AudioTrackComboBoxDefault };
             AudioTrackComboBox.SelectedIndex = 0;
 
-            SubtitleTrackComboBox.ItemsSource = new[] { "Off" };
+            var SubtitleTrackComboBoxDefault = new ComboBoxItem();
+            LocalizationService.Instance.SetText(SubtitleTrackComboBoxDefault, ContentControl.ContentProperty, "Off");
+            SubtitleTrackComboBox.ItemsSource = new[] { SubtitleTrackComboBoxDefault };
             SubtitleTrackComboBox.SelectedIndex = 0;
         }
 
@@ -520,48 +510,169 @@ namespace uYouWin.Views
             _detailsCancellation = new CancellationTokenSource();
             var token = _detailsCancellation.Token;
             Video video = _video;
-            if (video == null)
-                return;
+            if (video == null || !_pageActive) return;
+
+            ApplyVideoDetails(video);
+            DetailChannelAvatar.Source = null;
+            _comments.Clear();
+            _commentIds.Clear();
+            _completedCommentPageTokens.Clear();
+            _commentsNextPageToken = null;
+            _commentsLoading = false;
+            _commentsHasMore = true;
+            LocalizationService.Instance.SetText(LoadMoreCommentsButton, ContentControl.ContentProperty, "Load more comments");
+            LoadMoreCommentsButton.Visibility = Visibility.Collapsed;
+            LoadMoreCommentsButton.IsEnabled = false;
+            RelatedList.ItemsSource = null;
+            LocalizationService.Instance.SetText(DetailsStatus, TextBlock.TextProperty, "Loading…");
+            LocalizationService.Instance.SetText(CommentsStatus, TextBlock.TextProperty, "Loading…");
+            LocalizationService.Instance.SetText(RelatedStatus, TextBlock.TextProperty, "Loading…");
+            DetailsProgress.IsActive = true;
+            await System.Threading.Tasks.Task.WhenAll(
+                LoadVideoDetailsAsync(video, token), LoadChannelDetailsAsync(video, token),
+                LoadCommentsAsync(video, token), LoadRelatedAsync(video, token));
+            if (DetailsCurrent(video, token)) DetailsProgress.IsActive = false;
+        }
+
+        private void ApplyVideoDetails(Video video)
+        {
             VideoTitle.Text = video.Title;
             ChannelButton.Content = video.ChannelTitle;
             ChannelButton.IsEnabled = !string.IsNullOrWhiteSpace(video.ChannelId);
             DescriptionText.Text = video.Description;
-            CommentsList.ItemsSource = null;
-            RelatedList.ItemsSource = null;
-            CommentsStatus.Text = RelatedStatus.Text = "Loading…";
+            ViewCountText.Text = FormatCount(video.ViewCount);
+            LikeCountText.Text = FormatCount(video.LikeCount);
+            CommentCountText.Text = FormatCount(video.CommentCount);
+            LocalizationService.Instance.SetText(ViewCountText, System.Windows.Automation.AutomationProperties.NameProperty,
+                "Views: {0}", ViewCountText.Text);
+            LocalizationService.Instance.SetText(LikeCountText, System.Windows.Automation.AutomationProperties.NameProperty,
+                "Likes: {0}", LikeCountText.Text);
+            LocalizationService.Instance.SetText(CommentCountText, System.Windows.Automation.AutomationProperties.NameProperty,
+                "Comments: {0}", CommentCountText.Text);
+            LocalizationService.Instance.SetText(VideoPublishedText, TextBlock.TextProperty,
+                video.PublishedAt == default(DateTime) ? "Published date unavailable" : "Published {0}", video.PublishedAt.ToString("d"));
+            bool hasDuration = video.Duration > 0 && video.Duration < TimeSpan.MaxValue.TotalSeconds;
+            LocalizationService.Instance.SetText(VideoDurationText, TextBlock.TextProperty,
+                hasDuration ? "Duration {0}" : "Duration unavailable",
+                hasDuration ? TimeSpan.FromSeconds(video.Duration).ToString(@"h\:mm\:ss") : "");
+        }
+
+        private static string FormatCount(long? count) =>
+            count.HasValue ? count.Value.ToString("N0") : "—";
+
+        private bool DetailsCurrent(Video video, CancellationToken token) =>
+            !token.IsCancellationRequested && _pageActive && _video?.Id == video.Id;
+
+        private async System.Threading.Tasks.Task LoadVideoDetailsAsync(Video video, CancellationToken token)
+        {
             try
             {
                 var details = await App.YouTubeApiService.GetVideoAsync(video.Id, token);
-                token.ThrowIfCancellationRequested();
-                if (details != null)
-                {
-                    _video = details;
-                    VideoTitle.Text = details.Title;
-                    DescriptionText.Text = details.Description;
-                    ChannelButton.Content = details.ChannelTitle;
-                    ChannelButton.IsEnabled = !string.IsNullOrWhiteSpace(details.ChannelId);
-                }
-            }
-            catch (OperationCanceledException) { return; }
-            catch (Exception) { }
-            try
-            {
-                var comments = await App.YouTubeApiService.GetCommentsAsync(video.Id, token);
-                token.ThrowIfCancellationRequested();
-                CommentsList.ItemsSource = comments;
-                CommentsStatus.Text = comments.Count == 0 ? "No comments." : "";
-            }
-            catch (OperationCanceledException) { return; }
-            catch (Exception ex) { CommentsStatus.Text = "Comments unavailable: " + ex.Message; }
-            try
-            {
-                var related = await App.YouTubeApiService.GetRelatedVideosAsync(_video, token);
-                token.ThrowIfCancellationRequested();
-                RelatedList.ItemsSource = related;
-                RelatedStatus.Text = related.Count == 0 ? "No related videos." : "";
+                if (!DetailsCurrent(video, token)) return;
+                if (details == null) { LocalizationService.Instance.SetText(DetailsStatus, TextBlock.TextProperty, "Video details unavailable."); return; }
+                _video = details;
+                ApplyVideoDetails(details);
+                LocalizationService.Instance.SetText(DetailsStatus, TextBlock.TextProperty, "");
+                if (string.IsNullOrWhiteSpace(video.ChannelId)) await LoadChannelDetailsAsync(details, token);
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { RelatedStatus.Text = "Related videos unavailable: " + ex.Message; }
+            catch (Exception ex)
+            {
+                if (DetailsCurrent(video, token)) LocalizationService.Instance.SetText(DetailsStatus, TextBlock.TextProperty, "Video details unavailable: {0}", ex.Message);
+            }
+        }
+
+        private async System.Threading.Tasks.Task LoadChannelDetailsAsync(Video video, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(video.ChannelId)) return;
+            try
+            {
+                var channel = await App.YouTubeApiService.GetChannelAsync(video.ChannelId, token);
+                if (!DetailsCurrent(video, token) || !Uri.TryCreate(channel?.ThumbnailUrl, UriKind.Absolute, out Uri uri)) return;
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.DecodePixelWidth = 80;
+                image.UriSource = uri;
+                image.EndInit();
+                DetailChannelAvatar.Source = image;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception) { }
+        }
+
+        private System.Threading.Tasks.Task LoadCommentsAsync(Video video, CancellationToken token)
+        {
+            return LoadCommentPageAsync(video, token);
+        }
+
+        private async void LoadMoreComments_Click(object sender, RoutedEventArgs e)
+        {
+            var cancellation = _detailsCancellation;
+            var video = _video;
+            if (cancellation == null || video == null || _commentsLoading || !_commentsHasMore ||
+                !DetailsCurrent(video, cancellation.Token)) return;
+            await LoadCommentPageAsync(video, cancellation.Token);
+        }
+
+        private async System.Threading.Tasks.Task LoadCommentPageAsync(Video video, CancellationToken token)
+        {
+            if (_commentsLoading || !_commentsHasMore || !DetailsCurrent(video, token)) return;
+            string requestedToken = _commentsNextPageToken;
+            _commentsLoading = true;
+            LoadMoreCommentsButton.IsEnabled = false;
+            LocalizationService.Instance.SetText(CommentsStatus, TextBlock.TextProperty, "Loading comments…");
+            try
+            {
+                var page = await App.YouTubeApiService.GetCommentsPageAsync(video.Id, requestedToken, token);
+                if (!DetailsCurrent(video, token)) return;
+                foreach (var comment in page.Comments)
+                {
+                    if (comment == null) continue;
+                    if (!string.IsNullOrWhiteSpace(comment.Id) && !_commentIds.Add(comment.Id)) continue;
+                    _comments.Add(comment);
+                }
+                if (!string.IsNullOrEmpty(requestedToken)) _completedCommentPageTokens.Add(requestedToken);
+                string nextToken = page.NextPageToken;
+                _commentsHasMore = !string.IsNullOrEmpty(nextToken) && nextToken != requestedToken &&
+                    !_completedCommentPageTokens.Contains(nextToken);
+                _commentsNextPageToken = _commentsHasMore ? nextToken : null;
+                LocalizationService.Instance.SetText(LoadMoreCommentsButton, ContentControl.ContentProperty, "Load more comments");
+                LocalizationService.Instance.SetText(CommentsStatus, TextBlock.TextProperty, _comments.Count == 0 ? "No comments." : "");
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (DetailsCurrent(video, token))
+                {
+                    LocalizationService.Instance.SetText(CommentsStatus, TextBlock.TextProperty, "Comments unavailable: {0}", ex.Message);
+                    LocalizationService.Instance.SetText(LoadMoreCommentsButton, ContentControl.ContentProperty, "Retry loading comments");
+                }
+            }
+            finally
+            {
+                if (DetailsCurrent(video, token))
+                {
+                    _commentsLoading = false;
+                    LoadMoreCommentsButton.Visibility = _commentsHasMore ? Visibility.Visible : Visibility.Collapsed;
+                    LoadMoreCommentsButton.IsEnabled = _commentsHasMore;
+                }
+            }
+        }
+
+        private async System.Threading.Tasks.Task LoadRelatedAsync(Video video, CancellationToken token)
+        {
+            try
+            {
+                var related = await App.YouTubeApiService.GetRelatedVideosAsync(video, token);
+                if (!DetailsCurrent(video, token)) return;
+                RelatedList.ItemsSource = related;
+                LocalizationService.Instance.SetText(RelatedStatus, TextBlock.TextProperty, related.Count == 0 ? "No related videos." : "");
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (DetailsCurrent(video, token)) LocalizationService.Instance.SetText(RelatedStatus, TextBlock.TextProperty, "Related videos unavailable: {0}", ex.Message);
+            }
         }
 
         private void ChannelButton_Click(object sender, RoutedEventArgs e)
@@ -598,14 +709,16 @@ namespace uYouWin.Views
 
         private async void LastButton_Click(object sender, RoutedEventArgs e)
         {
-            await _playbackViewModel.PlayPreviousAsync();
-            SyncAfterPlaylistNavigation();
+            try { await _playbackViewModel.PlayPreviousAsync(); SyncAfterPlaylistNavigation(); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { MessageBox.Show(LocalizationService.Instance.Format("Playback failed:\n\n{0}", ex.Message), LocalizationService.Instance.Translate("Playback Error"), MessageBoxButton.OK, MessageBoxImage.Error); }
         }
 
         private async void NextButton_Click(object sender, RoutedEventArgs e)
         {
-            await _playbackViewModel.PlayNextAsync();
-            SyncAfterPlaylistNavigation();
+            try { await _playbackViewModel.PlayNextAsync(); SyncAfterPlaylistNavigation(); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { MessageBox.Show(LocalizationService.Instance.Format("Playback failed:\n\n{0}", ex.Message), LocalizationService.Instance.Translate("Playback Error"), MessageBoxButton.OK, MessageBoxImage.Error); }
         }
 
         private void SyncAfterPlaylistNavigation()
@@ -614,6 +727,7 @@ namespace uYouWin.Views
             PlaylistListBox.SelectedIndex = _playbackViewModel.PlaylistIndex;
             UpdateVideoInfo();
             UpdatePlayPauseIcon();
+            _ = LoadDetailsAsync();
         }
 
         private async void PlaylistListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -626,11 +740,12 @@ namespace uYouWin.Views
                 await _playbackViewModel.PlayFromPlaylistAsync(video);
                 SyncAfterPlaylistNavigation();
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    "Playback failed:\n\n" + ex,
-                    "Playback Error",
+                    LocalizationService.Instance.Format("Playback failed:\n\n{0}", ex),
+                    LocalizationService.Instance.Translate("Playback Error"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
             }

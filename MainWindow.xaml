@@ -1,9 +1,11 @@
-﻿<Window x:Class="uYouWin.MainWindow"
+<Window x:Class="uYouWin.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:loc="clr-namespace:uYouWin.Services.Localization"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:uYouWin"
+        xmlns:views="clr-namespace:uYouWin.Views"
         xmlns:toolkit="clr-namespace:Microsoft.Toolkit.Wpf.UI.Controls;assembly=Microsoft.Toolkit.Wpf.UI.Controls"
         xmlns:ui="http://schemas.modernwpf.com/2019"
         mc:Ignorable="d"
@@ -11,12 +13,15 @@
         MinHeight="600" MinWidth="800"
         ui:WindowHelper.UseModernWindowStyle="True">
 
-    <Grid>
+    <Window.Resources>
+        <views:BoundedImageConverter x:Key="BoundedImageConverter" />
+    </Window.Resources>
+    <Grid x:Name="WindowRoot">
 
         <!-- Main Component Space Partition -->
         <Grid.RowDefinitions>
             <RowDefinition x:Name="NavigationRow" Height="*"/>
-            <RowDefinition x:Name="PlaybackBarRow" Height="88"/>
+            <RowDefinition x:Name="PlaybackBarRow" Height="96"/>
         </Grid.RowDefinitions>
 
         <!-- Navigation View & Associated Active Page-->
@@ -29,12 +34,12 @@
 
             <ui:NavigationView.MenuItems>
                 <ui:NavigationViewItem
-                    Content="Home"
+                    Content="{loc:Loc Source='Home'}"
                     Icon="Home"
                     Tag="Home" />
 
                 <ui:NavigationViewItem
-                    Content="Subscriptions"
+                    Content="{loc:Loc Source='Subscriptions'}"
                     Tag="Subscriptions">
                     <ui:NavigationViewItem.Icon>
                         <ui:FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xED0E;" />
@@ -42,7 +47,7 @@
                 </ui:NavigationViewItem>
 
                 <ui:NavigationViewItem
-                    Content="History"
+                    Content="{loc:Loc Source='History'}"
                     Tag="History">
                     <ui:NavigationViewItem.Icon>
                         <ui:FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE81C;" />
@@ -50,7 +55,7 @@
                 </ui:NavigationViewItem>
 
                 <ui:NavigationViewItem
-                    Content="Playlists"
+                    Content="{loc:Loc Source='Playlists'}"
                     Icon="List"
                     Tag="Playlists" />
 
@@ -93,7 +98,7 @@
 
                 <Grid
                     Grid.Row="1"
-                    Margin="0,4,0,0">
+                    Margin="0,12,0,0">
 
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -110,7 +115,7 @@
                             x:Name="BottomLastButton"
                             Width="48" Height="48"
                             Click="BottomLastButton_Click"
-                            ToolTip="Previous">
+                            ToolTip="{loc:Loc Source='Previous'}">
                             <ui:FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE892;" />
                         </Button>
 
@@ -127,7 +132,7 @@
                             Width="48" Height="48"
                             Margin="4,0,0,0"
                             Click="BottomNextButton_Click"
-                            ToolTip="Next">
+                            ToolTip="{loc:Loc Source='Next'}">
                             <ui:FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE893;" />
                         </Button>
                     </StackPanel>
@@ -142,16 +147,16 @@
                         Background="Transparent"
                         BorderThickness="0"
                         Click="NowPlayingButton_Click"
-                        ToolTip="Go to Now Playing video">
+                        ToolTip="{loc:Loc Source='Go to Now Playing video'}">
                         <StackPanel>
                             <TextBlock
                                 x:Name="NowPlayingTitleTextBlock"
-                                Text="Nothing Playing"
+                                Text="{loc:Loc Source='Nothing Playing'}"
                                 Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}" />
 
                             <TextBlock
                                 x:Name="NowPlayingSubtitleTextBlock"
-                                Text="Select a video to start playback"
+                                Text="{loc:Loc Source='Select a video to start playback'}"
                                 Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
                         </StackPanel>
                     </Button>
@@ -166,7 +171,7 @@
                             Width="48"
                             Height="48"
                             Click="BottomVolumeButton_Click"
-                            ToolTip="Volume">
+                            ToolTip="{loc:Loc Source='Volume'}">
                             <ui:FontIcon x:Name="BottomVolumeIcon" FontFamily="Segoe MDL2 Assets" Glyph="&#xE995;" />
                         </Button>
 
@@ -200,7 +205,7 @@
                             Height="48"
                             Margin="4,0,0,0"
                             Click="BottomPlaylistToggleButton_Click"
-                            ToolTip="Playlist">
+                            ToolTip="{loc:Loc Source='Playlist'}">
                             <ui:FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE8FD;" />
                         </Button>
 
@@ -222,8 +227,23 @@
                                     x:Name="BottomPlaylistListBox"
                                     Background="Transparent"
                                     BorderThickness="0"
-                                    DisplayMemberPath="Title"
-                                    MouseDoubleClick="BottomPlaylistListBox_MouseDoubleClick" />
+                                    HorizontalContentAlignment="Stretch"
+                                    VirtualizingPanel.IsVirtualizing="True"
+                                    VirtualizingPanel.VirtualizationMode="Recycling"
+                                    ScrollViewer.CanContentScroll="True"
+                                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                    MouseDoubleClick="BottomPlaylistListBox_MouseDoubleClick">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Image Width="80" Height="45" Stretch="Uniform" Margin="0,0,8,0"
+                                                       Source="{Binding Converter={StaticResource BoundedImageConverter}, ConverterParameter=160}" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Title}" TextWrapping="Wrap" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
                             </Border>
                         </Popup>
 
@@ -233,7 +253,7 @@
                             Height="48"
                             Margin="4,0,0,0"
                             Click="BottomMoreButton_Click"
-                            ToolTip="Audio, subtitles &amp; info">
+                            ToolTip="{loc:Loc Source='Audio, subtitles &amp; info'}">
                             <ui:FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE712;" />
                         </Button>
 
@@ -252,19 +272,19 @@
                                 MinWidth="220">
                                 <StackPanel>
                                     <TextBlock
-                                        Text="Audio track"
+                                        Text="{loc:Loc Source='Audio track'}"
                                         FontWeight="Bold"
                                         Margin="0,0,0,4" />
                                     <ComboBox x:Name="BottomAudioTrackComboBox" Margin="0,0,0,12" />
 
                                     <TextBlock
-                                        Text="Subtitles"
+                                        Text="{loc:Loc Source='Subtitles'}"
                                         FontWeight="Bold"
                                         Margin="0,0,0,4" />
                                     <ComboBox x:Name="BottomSubtitleTrackComboBox" Margin="0,0,0,12" />
 
                                     <TextBlock
-                                        Text="Video info"
+                                        Text="{loc:Loc Source='Video info'}"
                                         FontWeight="Bold"
                                         Margin="0,0,0,4" />
                                     <TextBlock
@@ -286,5 +306,11 @@
                 </Grid>
             </Grid>
         </Border>
+        <!-- The XAML Island stays parented here for the lifetime of the window. -->
+        <Canvas x:Name="PlaybackSurfaceLayer" Grid.RowSpan="2" IsHitTestVisible="False">
+            <views:VideoViewport x:Name="PlaybackSurfaceViewport" Visibility="Hidden">
+                <views:PlaybackSurfaceHost x:Name="PlaybackSurface" />
+            </views:VideoViewport>
+        </Canvas>
     </Grid>
 </Window>

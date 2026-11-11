@@ -24,7 +24,8 @@ namespace uYouWin.Services.Playback
         private readonly object _stateLock =
             new object();
 
-        private bool _disposed;
+        private volatile bool _disposed;
+        private readonly SemaphoreSlim _startingSemaphore = new SemaphoreSlim(1, 1);
 
         private YouTubeMediaStreamSource(
             PlaybackResource resource)
@@ -59,10 +60,17 @@ namespace uYouWin.Services.Playback
                 new YouTubeMediaStreamSource(
                     resource);
 
-            await result.InitializeAsync(
-                cancellationToken);
-
-            return result;
+            try
+            {
+                await result.InitializeAsync(cancellationToken);
+                return result;
+            }
+            catch
+            {
+                // Descriptor/source setup can fail after the readers have started scanning.
+                result.Dispose();
+                throw;
+            }
         }
 
         private async Task InitializeAsync(
@@ -121,8 +129,11 @@ namespace uYouWin.Services.Playback
             _audioReader.SetTimelineOrigin(
                 origin);
 
-            VideoEncodingProperties videoProperties =
-                VideoEncodingProperties.CreateH264();
+            bool isAv1 = string.Equals(
+                _videoReader.TrackInfo.VideoCodec, "av1", StringComparison.Ordinal);
+            VideoEncodingProperties videoProperties = isAv1
+                ? new VideoEncodingProperties { Subtype = "AV1" }
+                : VideoEncodingProperties.CreateH264();
 
             videoProperties.Width =
                 (uint)_videoReader.TrackInfo.Width;
@@ -133,8 +144,8 @@ namespace uYouWin.Services.Playback
             videoProperties.Bitrate =
                 0;
 
-            videoProperties.ProfileId =
-                _videoReader.TrackInfo.ProfileId;
+            if (!isAv1)
+                videoProperties.ProfileId = _videoReader.TrackInfo.ProfileId;
 
             if (_videoReader.TrackInfo.FrameRate > 0)
             {
@@ -143,7 +154,7 @@ namespace uYouWin.Services.Playback
                     _videoReader.TrackInfo.FrameRate);
             }
 
-            if (_videoReader.TrackInfo.AvcConfiguration != null)
+            if (!isAv1 && _videoReader.TrackInfo.AvcConfiguration != null)
             {
                 videoProperties.SetFormatUserData(
                     _videoReader.TrackInfo.AvcConfiguration);
@@ -177,7 +188,7 @@ namespace uYouWin.Services.Playback
                     videoProperties);
 
             VideoDescriptor.Name =
-                "YouTube H.264 Video";
+                isAv1 ? "YouTube AV1 Video" : "YouTube H.264 Video";
 
             AudioDescriptor =
                 new AudioStreamDescriptor(
@@ -333,6 +344,7 @@ namespace uYouWin.Services.Playback
             MediaStreamSourceStartingRequestDeferral deferral =
                 args.Request.GetDeferral();
 
+            bool entered = false;
             try
             {
                 // A null position means resume without repositioning the readers.
@@ -349,6 +361,9 @@ namespace uYouWin.Services.Playback
                 CancellationToken token =
                     _cts.Token;
 
+                await _startingSemaphore.WaitAsync(token);
+                entered = true;
+
                 Fmp4SeekResult videoSeek =
                     await _videoReader.PrepareSeekAsync(
                         requested,
@@ -356,7 +371,7 @@ namespace uYouWin.Services.Playback
 
                 Fmp4SeekResult audioSeek =
                     await _audioReader.PrepareSeekAsync(
-                        requested,
+                        videoSeek.ActualStart,
                         token);
 
                 TimeSpan actualStart =
@@ -365,28 +380,22 @@ namespace uYouWin.Services.Playback
                         ? videoSeek.ActualStart
                         : audioSeek.ActualStart;
 
-                /*
-                 * Both readers must start at or after the actual
-                 * timeline position we advertise.
-                 */
-                await _videoReader.PrepareSeekAsync(
-                    actualStart,
-                    token);
-
-                await _audioReader.PrepareSeekAsync(
-                    actualStart,
-                    token);
-
                 args.Request.SetActualStartPosition(
                     actualStart);
             }
+            catch (OperationCanceledException) when (_disposed)
+            {
+                // Closing or replacing the source is normal cancellation.
+            }
             catch
             {
-                sender.NotifyError(
-                    MediaStreamSourceErrorStatus.Other);
+                if (!_disposed)
+                    sender.NotifyError(MediaStreamSourceErrorStatus.Other);
             }
             finally
             {
+                if (entered)
+                    _startingSemaphore.Release();
                 deferral.Complete();
             }
         }
@@ -455,6 +464,8 @@ namespace uYouWin.Services.Playback
 
                 mediaSample.Duration =
                     sample.Duration;
+                mediaSample.KeyFrame = sample.IsKeyFrame;
+                mediaSample.Discontinuous = sample.Discontinuous;
 
                 request.Sample =
                     mediaSample;
@@ -468,8 +479,8 @@ namespace uYouWin.Services.Playback
             {
                 try
                 {
-                    sender.NotifyError(
-                        MediaStreamSourceErrorStatus.Other);
+                    if (!_disposed)
+                        sender.NotifyError(MediaStreamSourceErrorStatus.Other);
                 }
                 catch
                 {

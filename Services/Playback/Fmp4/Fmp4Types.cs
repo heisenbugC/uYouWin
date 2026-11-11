@@ -47,6 +47,10 @@ namespace uYouWin.Services.Playback.Fmp4
 
         public int ProfileId { get; set; }
 
+        public string VideoCodec { get; set; }
+
+        public byte[] Av1Configuration { get; set; }
+
         public int NaluLengthSize { get; set; }
 
         public byte[] AvcConfiguration { get; set; }
@@ -66,6 +70,7 @@ namespace uYouWin.Services.Playback.Fmp4
         public Fmp4TrackInfo()
         {
             HandlerType = string.Empty;
+            VideoCodec = "h264";
             NaluLengthSize = 4;
         }
     }

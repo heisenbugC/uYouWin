@@ -41,8 +41,23 @@ namespace uYouWin.Services.YouTube
             string videoId,
             CancellationToken cancellationToken);
 
+        Task<VideoCommentPage> GetCommentsPageAsync(
+            string videoId,
+            string pageToken,
+            CancellationToken cancellationToken);
+
         Task<List<Video>> GetPlaylistVideosAsync(
             string playlistId,
+            CancellationToken cancellationToken);
+
+        Task<PlaylistSearchPage> GetChannelPlaylistsPageAsync(
+            string channelId,
+            string pageToken,
+            CancellationToken cancellationToken);
+
+        Task<VideoSearchPage> GetPlaylistVideosPageAsync(
+            string playlistId,
+            string pageToken,
             CancellationToken cancellationToken);
 
         Task<List<Video>> GetPopularVideosAsync(
@@ -51,6 +66,12 @@ namespace uYouWin.Services.YouTube
 
         Task<VideoSearchPage> GetPopularVideosPageAsync(
             string regionCode,
+            string pageToken,
+            CancellationToken cancellationToken);
+
+        Task<VideoSearchPage> GetPopularVideosPageAsync(
+            string regionCode,
+            string categoryId,
             string pageToken,
             CancellationToken cancellationToken);
     }

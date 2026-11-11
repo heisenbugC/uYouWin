@@ -28,6 +28,8 @@ namespace uYouWin.Models
 
         public string VideoCodec { get; set; }
 
+        public PlaybackResource CompatibilityFallback { get; set; }
+
         public string AudioCodec { get; set; }
 
         public int Width { get; set; }

@@ -1,0 +1,42 @@
+ModernWpf InfoBar compatibility subset
+Upstream: https://github.com/Kinnara/ModernWpf/tree/23555a6c00623b2f80e67f20d7f1df49a1d28ad8/ModernWpf.Controls/InfoBar
+Pinned revision: 23555a6c00623b2f80e67f20d7f1df49a1d28ad8
+
+Controls/InfoBar.cs and Resources/InfoBar.xaml adapt the upstream InfoBar control,
+properties, automation peer and template for ModernWpfUI 0.9.7-preview.2 / .NET 4.8.
+The installed package does not contain InfoBar. This subset deliberately lives in
+uYouWin.Controls and exposes only IsOpen, Severity, Title, Message and IsClosable.
+The upstream close-button template lifecycle and status-bar automation semantics
+are retained; closed controls also collapse fully and stop hit testing. WPF triggers,
+a wrapping text layout and existing ModernWpf SymbolIcon replace later-version
+private helpers, the custom InfoBarPanel and new font assets. Existing theme
+background/foreground brushes provide light/dark adaptation; a translucent severity
+tint provides feedback without replacing the theme's text contrast. High contrast
+suppresses that tint. The close button uses the existing localization binding and
+standard keyboard-focusable Button. The automation peer announces open message
+updates using the .NET 4.8 live-region API. No action content, custom icon sources,
+commands, cancellation or opened/closed event API is included in this subset.
+
+Original license follows:
+MIT License
+
+Copyright (c) 2019 Yimeng Wu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+

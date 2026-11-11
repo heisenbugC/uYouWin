@@ -32,6 +32,8 @@ namespace uYouWin
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            Services.Localization.LocalizationService.Instance.ApplyLanguage(
+                Services.Preferences.AppPreferencesStore.Load().AppLanguage);
             base.OnStartup(e);
             Services.Cache.DiskCache.ScheduleCleanup();
 

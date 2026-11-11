@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 using uYouWin.Models;
@@ -32,8 +33,16 @@ namespace uYouWin.ViewModels
         private bool _isPlaying;
         private double _volume = 1d;
         private bool _isOpening;
+        private bool _isChangingQuality;
+        private CancellationTokenSource _reconfigurationCancellation;
+        private readonly SemaphoreSlim _openGate = new SemaphoreSlim(1, 1);
+        private long _playbackGeneration;
 
         public bool IsOpening => _isOpening;
+        public bool IsChangingQuality => _isChangingQuality;
+        public int CurrentVideoQuality => _playbackService.CurrentVideoQuality;
+        public int CurrentAudioQuality => _playbackService.CurrentAudioQuality;
+        public bool IsSeeking => _playbackService.MediaPlayer?.IsSeeking == true;
 
         public PlaybackViewModel(PlaybackService playbackService)
         {
@@ -60,13 +69,27 @@ namespace uYouWin.ViewModels
         public List<Video> Playlist
         {
             get => _playlist;
-            private set => SetProperty(ref _playlist, value);
+            private set
+            {
+                if (SetProperty(ref _playlist, value))
+                {
+                    OnPropertyChanged(nameof(HasPrevious));
+                    OnPropertyChanged(nameof(HasNext));
+                }
+            }
         }
 
         public int PlaylistIndex
         {
             get => _playlistIndex;
-            private set => SetProperty(ref _playlistIndex, value);
+            private set
+            {
+                if (SetProperty(ref _playlistIndex, value))
+                {
+                    OnPropertyChanged(nameof(HasPrevious));
+                    OnPropertyChanged(nameof(HasNext));
+                }
+            }
         }
 
         public double Position
@@ -105,24 +128,72 @@ namespace uYouWin.ViewModels
         public bool HasNext =>
             Playlist != null && PlaylistIndex >= 0 && PlaylistIndex < Playlist.Count - 1;
 
+        private static int FindPlaylistIndex(List<Video> playlist, Video video)
+        {
+            if (playlist == null || video == null)
+                return -1;
+
+            int index = playlist.FindIndex(item => ReferenceEquals(item, video));
+            if (index >= 0 || string.IsNullOrEmpty(video.Id))
+                return index;
+
+            return playlist.FindIndex(item => item != null &&
+                string.Equals(item.Id, video.Id, StringComparison.Ordinal));
+        }
+
+        internal bool TryAdoptPlaylistContext(Video video, List<Video> playlist)
+        {
+            if (video == null || playlist == null || _isOpening || !_openGate.Wait(0))
+                return false;
+
+            try
+            {
+                if (_isOpening || CurrentVideo == null || string.IsNullOrEmpty(video.Id) ||
+                    !string.Equals(CurrentVideo.Id, video.Id, StringComparison.Ordinal))
+                    return false;
+
+                int index = FindPlaylistIndex(playlist, video);
+                if (index < 0)
+                    return false;
+
+                Playlist = playlist;
+                PlaylistIndex = index;
+                OnPropertyChanged(nameof(HasPrevious));
+                OnPropertyChanged(nameof(HasNext));
+                return true;
+            }
+            finally
+            {
+                _openGate.Release();
+            }
+        }
+
         public async Task PlayAsync(Video video, List<Video> playlist = null)
         {
             if (video == null)
                 throw new ArgumentNullException(nameof(video));
 
-            if (_isOpening)
-                return;
-            _isOpening = true;
+            long generation = Interlocked.Increment(ref _playbackGeneration);
+            CancelReconfiguration();
+            SetOpeningState(true, false);
+            await _openGate.WaitAsync();
+            if (generation != Interlocked.Read(ref _playbackGeneration))
+            {
+                _openGate.Release();
+                throw new OperationCanceledException("Playback request was superseded.");
+            }
             try
             {
                 await _playbackService.PlayAsync(video);
+                ThrowIfSuperseded(generation);
                 Playlist = playlist;
-                PlaylistIndex = playlist?.FindIndex(v => v.Id == video.Id) ?? -1;
+                PlaylistIndex = FindPlaylistIndex(playlist, video);
                 CurrentVideo = video;
                 SubtitleCueLoader.Clear();
                 Player.Volume = Volume;
                 RefreshState();
                 VisitedUrlCache.Save(video);
+                ThrowIfSuperseded(generation);
                 await App.LibraryService.AddHistoryEntryAsync(new HistoryEntry
                 {
                     VideoId = video.Id,
@@ -133,10 +204,32 @@ namespace uYouWin.ViewModels
                     WebUrl = video.YtUrl ?? video.WebUrl,
                     WatchedAt = DateTime.Now
                 });
+                ThrowIfSuperseded(generation);
+            }
+            catch (Exception ex)
+            {
+                if (generation != Interlocked.Read(ref _playbackGeneration))
+                    throw new OperationCanceledException("Playback request was superseded.", ex);
+                if (generation == Interlocked.Read(ref _playbackGeneration))
+                {
+                    CurrentVideo = _playbackService.CurrentVideo;
+                    if (CurrentVideo == null)
+                    {
+                        Playlist = null;
+                        PlaylistIndex = -1;
+                    }
+                    RefreshState();
+                }
+                throw;
             }
             finally
             {
-                _isOpening = false;
+                if (generation == Interlocked.Read(ref _playbackGeneration))
+                {
+                    SetOpeningState(false, false);
+                    NotifyQuality();
+                }
+                _openGate.Release();
             }
         }
 
@@ -161,7 +254,7 @@ namespace uYouWin.ViewModels
             if (Playlist == null)
                 return;
 
-            int index = Playlist.FindIndex(v => v.Id == video.Id);
+            int index = FindPlaylistIndex(Playlist, video);
 
             if (index < 0)
                 return;
@@ -188,6 +281,9 @@ namespace uYouWin.ViewModels
 
         public void Stop()
         {
+            Interlocked.Increment(ref _playbackGeneration);
+            CancelReconfiguration();
+            SetOpeningState(false, false);
             _playbackService.Stop();
             SubtitleCueLoader.Clear();
 
@@ -196,12 +292,16 @@ namespace uYouWin.ViewModels
             PlaylistIndex = -1;
 
             RefreshState();
+            NotifyQuality();
         }
 
         public void Seek(double position)
         {
             if (CurrentVideo != null && !_isOpening && !double.IsNaN(position) && !double.IsInfinity(position))
+            {
                 _playbackService.Seek(Math.Max(0, Math.Min(Player.Duration, position)));
+                RefreshState();
+            }
         }
 
         public void SeekRelative(double deltaSeconds)
@@ -209,29 +309,107 @@ namespace uYouWin.ViewModels
             if (Player == null)
                 return;
 
-            double target = Player.Position + deltaSeconds;
+            double target = (_playbackService.MediaPlayer?.DisplayPosition ?? Player.Position) + deltaSeconds;
 
             target = Math.Max(0, Math.Min(Player.Duration, target));
 
-            _playbackService.Seek(target);
+            Seek(target);
         }
 
-        public async Task SetAudioLanguageAsync(string language)
+        public Task SetAudioLanguageAsync(string language)
         {
-            if (CurrentVideo == null || _isOpening)
+            return ReconfigureAsync(token => _playbackService.ChangeAudioLanguageAsync(language, token), false);
+        }
+
+        public Task SetPlaybackQualityAsync(int maxVideoHeight, int targetAudioBitrateKbps)
+        {
+            return ReconfigureAsync(token => _playbackService.ChangeQualityAsync(
+                maxVideoHeight, targetAudioBitrateKbps, token), true);
+        }
+
+        private async Task ReconfigureAsync(Func<CancellationToken, Task> reconfigure, bool quality)
+        {
+            // A pending fresh-video open owns the context. A replacement can supersede a replacement.
+            if (CurrentVideo == null || (_isOpening && _reconfigurationCancellation == null))
                 return;
-            _isOpening = true;
-            double position = Player.Position;
-            bool playing = Player.IsPlaying;
+            long generation = Interlocked.Increment(ref _playbackGeneration);
+            CancelReconfiguration();
+            var operation = new CancellationTokenSource();
+            _reconfigurationCancellation = operation;
+            CancellationToken token = operation.Token;
+            SetOpeningState(true, quality);
+            bool gateEntered = false;
             try
             {
-                await _playbackService.PlayAsync(CurrentVideo, language == "Default" ? null : language);
+                await _openGate.WaitAsync(token);
+                gateEntered = true;
+                token.ThrowIfCancellationRequested();
+                ThrowIfSuperseded(generation);
+                await reconfigure(token);
+                ThrowIfSuperseded(generation);
                 Player.Volume = Volume;
-                _playbackService.Seek(position);
-                if (!playing)
-                    _playbackService.Pause();
+                RefreshState();
             }
-            finally { _isOpening = false; }
+            catch (Exception ex)
+            {
+                if (generation != Interlocked.Read(ref _playbackGeneration))
+                    throw new OperationCanceledException("Playback request was superseded.", ex);
+                if (generation == Interlocked.Read(ref _playbackGeneration))
+                {
+                    CurrentVideo = _playbackService.CurrentVideo;
+                    if (CurrentVideo == null)
+                    {
+                        Playlist = null;
+                        PlaylistIndex = -1;
+                    }
+                    RefreshState();
+                }
+                throw;
+            }
+            finally
+            {
+                if (ReferenceEquals(_reconfigurationCancellation, operation))
+                    _reconfigurationCancellation = null;
+                if (generation == Interlocked.Read(ref _playbackGeneration))
+                {
+                    SetOpeningState(false, false);
+                    NotifyQuality();
+                }
+                if (gateEntered)
+                    _openGate.Release();
+                operation.Dispose();
+            }
+        }
+
+        private void CancelReconfiguration()
+        {
+            CancellationTokenSource operation = _reconfigurationCancellation;
+            _reconfigurationCancellation = null;
+            if (operation != null)
+            {
+                try { operation.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+
+        private void SetOpeningState(bool opening, bool changingQuality)
+        {
+            _isOpening = opening;
+            _isChangingQuality = changingQuality;
+            OnPropertyChanged(nameof(IsOpening));
+            OnPropertyChanged(nameof(IsChangingQuality));
+        }
+
+        private void NotifyQuality()
+        {
+            OnPropertyChanged(nameof(CurrentVideoQuality));
+            OnPropertyChanged(nameof(CurrentAudioQuality));
+        }
+
+        private void ThrowIfSuperseded(long generation)
+        {
+            if (generation != Interlocked.Read(ref _playbackGeneration))
+                throw new OperationCanceledException("Playback request was superseded.");
         }
 
         private void Timer_Tick(object sender, EventArgs e)
@@ -250,8 +428,9 @@ namespace uYouWin.ViewModels
             }
 
             Duration = Player.Duration;
-            Position = Player.Position;
+            Position = _playbackService.MediaPlayer?.DisplayPosition ?? Player.Position;
             IsPlaying = Player.IsPlaying;
+            OnPropertyChanged(nameof(IsSeeking));
         }
     }
 }

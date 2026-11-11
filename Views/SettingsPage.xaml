@@ -1,33 +1,52 @@
-﻿<Page x:Class="uYouWin.Views.SettingsPage"
+<Page x:Class="uYouWin.Views.SettingsPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:loc="clr-namespace:uYouWin.Services.Localization"
       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
       xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
       xmlns:local="clr-namespace:uYouWin.Views"
+      xmlns:controls="clr-namespace:uYouWin.Controls"
       xmlns:ui="http://schemas.modernwpf.com/2019"
       mc:Ignorable="d" 
       d:DesignHeight="450" d:DesignWidth="800"
-      Title="SettingsPage">
+      Title="SettingsPage" Unloaded="SettingsPage_Unloaded">
+
+    <Page.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/uYouWin;component/Resources/InfoBar.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Page.Resources>
 
     <Grid Margin="32">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel MaxWidth="600" HorizontalAlignment="Left">
                 <TextBlock
-                    Text="Settings"
+                    Text="{loc:Loc Source='Settings'}"
                     Style="{DynamicResource HeaderTextBlockStyle}"
                     Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"
                 />
 
+                <TextBlock Text="{loc:Loc Source='Language'}" Margin="0,24,0,4" Style="{DynamicResource SubtitleTextBlockStyle}" />
+                <TextBlock Text="{loc:Loc Source='Your language choice is saved for the next time you open the app.'}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                <ComboBox x:Name="AppLanguageComboBox" SelectedValuePath="Tag" SelectionChanged="AppLanguageComboBox_SelectionChanged">
+                    <ComboBoxItem Content="English" Tag="en" />
+                    <ComboBoxItem Content="简体中文" Tag="zh-Hans" />
+                    <ComboBoxItem Content="繁體中文" Tag="zh-Hant" />
+                </ComboBox>
+                <TextBlock x:Name="AppLanguageStatusTextBlock" TextWrapping="Wrap" Margin="0,8,0,0" />
+
                 <!-- Archive Import -->
                 <TextBlock
-                    Text="Archive Import"
+                    Text="{loc:Loc Source='Archive Import'}"
                     Margin="0,24,0,4"
                     Style="{DynamicResource SubtitleTextBlockStyle}"
                     Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"
                 />
 
                 <TextBlock
-                    Text="Import data exported from your Google/YouTube takeout archive."
+                    Text="{loc:Loc Source='Import data exported from your Google/YouTube takeout archive.'}"
                     TextWrapping="Wrap"
                     Margin="0,0,0,12"
                     Style="{DynamicResource TextBlockStyle}"
@@ -36,12 +55,12 @@
 
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                     <Button
-                        Content="Import Subscriptions"
+                        Content="{loc:Loc Source='Import Subscriptions'}"
                         Width="180"
                         Click="ImportSubscriptions_Click" />
 
                     <Button
-                        Content="Import Watch History"
+                        Content="{loc:Loc Source='Import Watch History'}"
                         Width="180"
                         Margin="12,0,0,0"
                         Click="ImportHistory_Click" />
@@ -49,12 +68,12 @@
 
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                     <Button
-                        Content="Import Playlists"
+                        Content="{loc:Loc Source='Import Playlists'}"
                         Width="180"
                         Click="ImportPlaylists_Click" />
 
                     <Button
-                        Content="Import Search History"
+                        Content="{loc:Loc Source='Import Search History'}"
                         Width="180"
                         Margin="12,0,0,0"
                         Click="ImportSearchHistory_Click" />
@@ -68,14 +87,14 @@
 
                 <!-- Recommendation Region -->
                 <TextBlock
-                    Text="Recommendation Region"
+                    Text="{loc:Loc Source='Recommendation Region'}"
                     Margin="0,12,0,4"
                     Style="{DynamicResource SubtitleTextBlockStyle}"
                     Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"
                 />
 
                 <TextBlock
-                    Text="Choose the region used when fetching recommended videos."
+                    Text="{loc:Loc Source='Choose the region used when fetching recommended videos.'}"
                     TextWrapping="Wrap"
                     Margin="0,0,0,12"
                     Style="{DynamicResource TextBlockStyle}"
@@ -84,52 +103,52 @@
 
                 <TextBox
                     x:Name="RecommendationRegionTextBox"
-                    ui:ControlHelper.PlaceholderText="e.g. US, GB, TW" />
+                    ui:ControlHelper.PlaceholderText="{loc:Loc Source='e.g. US, GB, TW'}" />
 
                 <!-- YouTube Data API -->
                 <TextBlock
-                    Text="YouTube Data API"
+                    Text="{loc:Loc Source='YouTube Data API'}"
                     Margin="0,24,0,4"
                     Style="{DynamicResource SubtitleTextBlockStyle}"
                     Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"
                 />
 
                 <TextBlock
-                    Text="Configure your own YouTube Data API v3 key, or point this at a compatible third-party API. This is used for search, channel and playlist metadata."
+                    Text="{loc:Loc Source='Configure your own YouTube Data API v3 key, or point this at a compatible third-party API. This is used for search, channel and playlist metadata.'}"
                     TextWrapping="Wrap"
                     Margin="0,0,0,12"
                     Style="{DynamicResource TextBlockStyle}"
                     Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
                 />
 
-                <TextBlock Text="Provider name" Margin="0,0,0,4" />
+                <TextBlock Text="{loc:Loc Source='Provider name'}" Margin="0,0,0,4" />
                 <TextBox
                     x:Name="ProviderNameTextBox"
                     ui:ControlHelper.PlaceholderText="YouTube Data API v3" />
 
-                <TextBlock Text="API base URL" Margin="0,12,0,4" />
+                <TextBlock Text="{loc:Loc Source='API base URL'}" Margin="0,12,0,4" />
                 <TextBox
                     x:Name="BaseUrlTextBox"
                     ui:ControlHelper.PlaceholderText="https://www.googleapis.com/youtube/v3/" />
 
-                <TextBlock Text="API key" Margin="0,12,0,4" />
+                <TextBlock Text="{loc:Loc Source='API key'}" Margin="0,12,0,4" />
                 <PasswordBox
                     x:Name="ApiKeyPasswordBox"
-                    ui:ControlHelper.PlaceholderText="Enter your API key" />
+                    ui:ControlHelper.PlaceholderText="{loc:Loc Source='Enter your API key'}" />
 
-                <CheckBox
+                <ui:ToggleSwitch
                     x:Name="EnabledCheckBox"
-                    Content="Enable YouTube Data API"
+                    Header="{loc:Loc Source='Enable YouTube Data API'}"
                     Margin="0,12,0,0" />
 
                 <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
                     <Button
-                        Content="Save"
+                        Content="{loc:Loc Source='Save'}"
                         Width="100"
                         Click="SaveButton_Click" />
 
                     <Button
-                        Content="Test Connection"
+                        Content="{loc:Loc Source='Test Connection'}"
                         Width="140"
                         Margin="12,0,0,0"
                         Click="TestConnectionButton_Click" />
@@ -143,32 +162,33 @@
 
                 <!-- Playback Quality -->
                 <TextBlock
-                    Text="Playback Quality"
+                    Text="{loc:Loc Source='Playback Quality'}"
                     Margin="0,24,0,4"
                     Style="{DynamicResource SubtitleTextBlockStyle}"
                     Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"
                 />
 
-                <TextBlock Text="Video quality (maximum available)" Margin="0,0,0,4" />
+                <TextBlock Text="{loc:Loc Source='Preferred maximum video quality'}" Margin="0,0,0,4" />
                 <ComboBox x:Name="VideoQualityComboBox" SelectedValuePath="Tag" SelectedIndex="2">
                     <ComboBoxItem Content="480p" Tag="480" />
                     <ComboBoxItem Content="720p" Tag="720" />
                     <ComboBoxItem Content="1080p" Tag="1080" />
                     <ComboBoxItem Content="1440p" Tag="1440" />
                     <ComboBoxItem Content="4k" Tag="2160" />
-                    <ComboBoxItem Content="Best" Tag="0" />
+                    <ComboBoxItem Content="{loc:Loc Source='Best'}" Tag="0" />
                 </ComboBox>
 
-                <TextBlock Text="Target audio bitrate (kbps)" Margin="0,12,0,4" />
+                <TextBlock Text="{loc:Loc Source='Target audio bitrate (kbps)'}" Margin="0,12,0,4" />
                 <ComboBox x:Name="AudioQualityComboBox" SelectedValuePath="Tag" SelectedIndex="0">
                     <ComboBoxItem Content="128kbps" Tag="128" />
                     <ComboBoxItem Content="256kbps" Tag="256" />
                 </ComboBox>
-                <TextBlock Text="Uses the closest available compatible H.264/AAC formats; not every video offers every quality." TextWrapping="Wrap" Margin="0,8" />
+                <TextBlock Text="{loc:Loc Source='Video quality uses the shorter side of the picture, for both portrait and landscape videos. The highest compatible quality at or below your preference is chosen; if none is available, the lowest is chosen. Best chooses the highest compatible quality.'}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                <TextBlock Text="{loc:Loc Source='Playback can use native AV1 when available, with H.264 (AVC) as a compatibility fallback. Audio uses the closest available AAC bitrate to your target; not every video offers every bitrate. Saved settings apply to the next video opened; the current video keeps playing as it is.'}" TextWrapping="Wrap" Margin="0,8" />
 
                 <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
                     <Button
-                        Content="Save Playback Settings"
+                        Content="{loc:Loc Source='Save Playback Settings'}"
                         Width="180"
                         Click="SavePlaybackSettingsButton_Click" />
 
@@ -181,5 +201,10 @@
 
             </StackPanel>
         </ScrollViewer>
+        <controls:InfoBar x:Name="SettingsSavedInfoBar"
+                          HorizontalAlignment="Center" VerticalAlignment="Top"
+                          MaxWidth="600" Panel.ZIndex="1" IsOpen="False"
+                          Severity="Success" IsClosable="True"
+                          Style="{StaticResource SettingsInfoBarStyle}" />
     </Grid>
 </Page>

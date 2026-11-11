@@ -363,16 +363,17 @@ namespace uYouWin.Services.Playback.Fmp4
                 !string.Equals(
                     entry.Type,
                     "avc3",
-                    StringComparison.Ordinal))
+                    StringComparison.Ordinal) &&
+                !string.Equals(entry.Type, "av01", StringComparison.Ordinal))
             {
                 throw new InvalidDataException(
-                    "Expected avc1/avc3 video sample entry, got " +
+                    "Expected avc1/avc3/av01 video sample entry, got " +
                     entry.Type);
             }
 
             if (entry.Data.Length < 78)
                 throw new InvalidDataException(
-                    "Invalid AVC sample entry.");
+                    "Invalid video sample entry.");
 
             result.Width =
                 Mp4BinaryReader.UInt16(
@@ -389,6 +390,19 @@ namespace uYouWin.Services.Playback.Fmp4
                     entry.Data,
                     78,
                     entry.Data.Length - 78);
+
+            if (entry.Type == "av01")
+            {
+                if (result.Width <= 0 || result.Height <= 0)
+                    throw new InvalidDataException("Invalid AV1 video dimensions.");
+
+                Mp4Box av1Config = Mp4BoxParser.FindChild(childData, "av1C");
+                if (av1Config == null)
+                    throw new InvalidDataException("av01 entry has no av1C box.");
+
+                ParseAv1Configuration(av1Config.Data, result);
+                return;
+            }
 
             Mp4Box avcConfig = null;
 
@@ -410,6 +424,27 @@ namespace uYouWin.Services.Playback.Fmp4
             ParseAvcConfiguration(
                 avcConfig.Data,
                 result);
+        }
+
+        private static void ParseAv1Configuration(byte[] data, Fmp4TrackInfo result)
+        {
+            if (data.Length < 4 || data[0] != 0x81)
+                throw new InvalidDataException("Invalid av1C marker or version.");
+
+            int profile = data[1] >> 5;
+            int level = data[1] & 0x1F;
+            bool highTier = (data[2] & 0x80) != 0;
+            // Main profile, 8-bit, non-monochrome 4:2:0 only.
+            if (profile != 0 || (data[2] & 0x70) != 0 || (data[2] & 0x0C) != 0x0C)
+                throw new InvalidDataException("Unsupported AV1 profile, bit depth or chroma format.");
+
+            if ((level > 23 && level != 31) || (level <= 7 && highTier) ||
+                (data[2] & 0x03) == 3 || (data[3] & 0xE0) != 0 ||
+                ((data[3] & 0x10) == 0 && (data[3] & 0x0F) != 0))
+                throw new InvalidDataException("Invalid or reserved av1C header values.");
+
+            result.VideoCodec = "av1";
+            result.Av1Configuration = (byte[])data.Clone();
         }
 
         private static void ParseAvcConfiguration(

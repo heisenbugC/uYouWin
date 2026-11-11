@@ -2,13 +2,20 @@
   <PropertyGroup>
     <InstallerPlatform>x64</InstallerPlatform>
     <AppProject>$(MSBuildThisFileDirectory)..\uYouWin.csproj</AppProject>
-    <AppReleaseDir>$(MSBuildThisFileDirectory)..\bin\Release\</AppReleaseDir>
     <PayloadDir>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)Payload\</PayloadDir>
     <DefineConstants>$(DefineConstants);PayloadDir=$(PayloadDir)</DefineConstants>
   </PropertyGroup>
   <Target Name="StageReleasePayload" BeforeTargets="GenerateCompileWithObjectPath">
-    <Exec Command="&quot;$(MSBuildBinPath)\MSBuild.exe&quot; &quot;$(AppProject)&quot; /restore /t:Build /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /nologo /v:minimal /nr:false" Timeout="28000" />
-    <Error Condition="!Exists('$(AppReleaseDir)uYouWin.exe') Or !Exists('$(AppReleaseDir)yt-dlp.exe') Or !Exists('$(AppReleaseDir)deno.exe') Or !Exists('$(AppReleaseDir)Microsoft.Toolkit.Win32.UI.XamlHost.dll') Or !Exists('$(AppReleaseDir)Microsoft.Toolkit.Win32.UI.XamlHost.pri') Or !Exists('$(AppReleaseDir)vcruntime140_app.dll')" Text="Release runtime payload is incomplete." />
+    <MSBuild Projects="$(AppProject)" Targets="Restore;Build" Properties="Configuration=Release;Platform=x64;RuntimeIdentifier=win-x64" Condition="'$(BuildingSolutionFile)' != 'true' And '$(BuildingInsideVisualStudio)' != 'true'" />
+    <MSBuild Projects="$(AppProject)" Targets="GetTargetPath" Properties="Configuration=Release;Platform=x64;RuntimeIdentifier=win-x64">
+      <Output TaskParameter="TargetOutputs" ItemName="_AppReleaseTargetPath" />
+    </MSBuild>
+    <Error Condition="'@(_AppReleaseTargetPath)' == ''" Text="Cannot determine the app Release target path. Restore and build uYouWin Release|x64 before building the installer." />
+    <PropertyGroup>
+      <AppReleaseDir>@(_AppReleaseTargetPath->'%(RootDir)%(Directory)')</AppReleaseDir>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(AppReleaseDir)uYouWin.exe') Or !Exists('$(AppReleaseDir)yt-dlp.exe') Or !Exists('$(AppReleaseDir)deno.exe') Or !Exists('$(AppReleaseDir)Microsoft.Toolkit.Win32.UI.XamlHost.dll') Or !Exists('$(AppReleaseDir)Microsoft.Toolkit.Win32.UI.XamlHost.pri') Or !Exists('$(AppReleaseDir)vcruntime140_app.dll')" Text="Release runtime payload is incomplete in '$(AppReleaseDir)'. Restore and build uYouWin Release|x64 before building the installer." />
+    <Error Condition="!Exists('$(AppReleaseDir)Resources\ModernWpf.InfoBar.LICENSE.txt')" Text="The InfoBar license is missing from '$(AppReleaseDir)Resources'. Build uYouWin Release|x64 before building the installer." />
     <RemoveDir Directories="$(PayloadDir)" />
     <MakeDir Directories="$(PayloadDir)" />
     <ItemGroup>
@@ -19,7 +26,8 @@
     <Copy SourceFiles="@(ReleaseRootFiles)" DestinationFolder="$(PayloadDir)" />
     <Copy SourceFiles="@(ReleaseSatellites)" DestinationFiles="@(ReleaseSatellites->'$(PayloadDir)%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="@(YtDlpRuntime)" DestinationFiles="@(YtDlpRuntime->'$(PayloadDir)_internal\%(RecursiveDir)%(Filename)%(Extension)')" />
-    <Exec Command="&quot;$(WixToolPath)heat.exe&quot; dir &quot;$(PayloadDir).&quot; -nologo -ag -srd -sreg -scom -dr INSTALLFOLDER -cg ReleasePayload -var var.PayloadDir -out &quot;$(IntermediateOutputPath)ReleasePayload.wxs&quot;" Timeout="28000" />
+    <Copy SourceFiles="$(AppReleaseDir)Resources\ModernWpf.InfoBar.LICENSE.txt" DestinationFolder="$(PayloadDir)Resources" />
+    <Exec Command="&quot;$(WixToolPath)heat.exe&quot; dir &quot;$(PayloadDir).&quot; -nologo -ag -srd -sreg -scom -dr INSTALLFOLDER -cg ReleasePayload -var var.PayloadDir -win64 -out &quot;$(IntermediateOutputPath)ReleasePayload.wxs&quot;" Timeout="28000" />
     <ItemGroup>
       <Compile Include="$(IntermediateOutputPath)ReleasePayload.wxs" />
       <FileWrites Include="$(IntermediateOutputPath)ReleasePayload.wxs" />

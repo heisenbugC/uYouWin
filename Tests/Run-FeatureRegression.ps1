@@ -68,6 +68,40 @@ Channel Id,Channel Url,Channel Title
 UCsample,https://www.youtube.com/channel/UCsample,"A, B channel"
 '@
     Assert ($subs.Count -eq 1 -and $subs[0].ChannelName -eq 'A, B channel') 'Takeout subscriptions handle quoted commas'
+    $subscriptionVariants = Import-CsvFixture 'ImportSubscriptionsAsync' @'
+"Channel Title","Channel Id","Channel Url"
+Reordered channel,UCorder,https://www.youtube.com/channel/UCorder
+'@
+    Assert ($subscriptionVariants.Count -eq 1 -and $subscriptionVariants[0].ChannelId -eq 'UCorder' -and $subscriptionVariants[0].ChannelUrl -eq 'https://www.youtube.com/channel/UCorder' -and $subscriptionVariants[0].ChannelName -eq 'Reordered channel') 'Takeout subscriptions map reordered columns'
+    $subscriptionVariants = Import-CsvFixture 'ImportSubscriptionsAsync' @'
+Channel Url,Channel Title
+https://www.youtube.com/channel/UCurlonly,URL-only channel
+'@
+    Assert ($subscriptionVariants.Count -eq 1 -and $subscriptionVariants[0].ChannelId -eq 'UCurlonly' -and $subscriptionVariants[0].ChannelUrl -eq 'https://www.youtube.com/channel/UCurlonly' -and $subscriptionVariants[0].ChannelName -eq 'URL-only channel') 'Takeout subscriptions extract IDs from URL/title-only headers'
+    $subscriptionVariants = Import-CsvFixture 'ImportSubscriptionsAsync' @'
+ " cHaNnEl Id "," CHANNEL URL "," channel title "
+UCquoted,https://www.youtube.com/channel/UCquoted,"Quoted header channel"
+'@
+    Assert ($subscriptionVariants.Count -eq 1 -and $subscriptionVariants[0].ChannelId -eq 'UCquoted' -and $subscriptionVariants[0].ChannelUrl -eq 'https://www.youtube.com/channel/UCquoted' -and $subscriptionVariants[0].ChannelName -eq 'Quoted header channel') 'Takeout subscriptions accept BOM and quoted headers'
+    $simplifiedId = -join @([char]0x9891, [char]0x9053, ' ID')
+    $simplifiedUrl = -join @([char]0x9891, [char]0x9053, [char]0x7f51, [char]0x5740)
+    $simplifiedTitle = -join @([char]0x9891, [char]0x9053, [char]0x6807, [char]0x9898)
+    $traditionalId = -join @([char]0x983b, [char]0x9053, ' ID')
+    $traditionalUrl = -join @([char]0x983b, [char]0x9053, [char]0x7db2, [char]0x5740)
+    $traditionalTitle = -join @([char]0x983b, [char]0x9053, [char]0x6a19, [char]0x984c)
+    $simplifiedName = -join @([char]0x7b80, [char]0x4f53, [char]0x9891, [char]0x9053)
+    $traditionalName = -join @([char]0x7e41, [char]0x9ad4, [char]0x983b, [char]0x9053)
+    $subscriptionVariants = Import-CsvFixture 'ImportSubscriptionsAsync' ($simplifiedId + ',' + $simplifiedUrl + ',' + $simplifiedTitle + "`nUCsimp,https://www.youtube.com/channel/UCsimp," + $simplifiedName)
+    Assert ($subscriptionVariants.Count -eq 1 -and $subscriptionVariants[0].ChannelId -eq 'UCsimp' -and $subscriptionVariants[0].ChannelUrl -eq 'https://www.youtube.com/channel/UCsimp' -and $subscriptionVariants[0].ChannelName -eq $simplifiedName) 'Takeout subscriptions recognize Simplified Chinese headers'
+    $subscriptionVariants = Import-CsvFixture 'ImportSubscriptionsAsync' ($traditionalId + ',' + $traditionalUrl + ',' + $traditionalTitle + "`nUCtrad,https://www.youtube.com/channel/UCtrad," + $traditionalName)
+    Assert ($subscriptionVariants.Count -eq 1 -and $subscriptionVariants[0].ChannelId -eq 'UCtrad' -and $subscriptionVariants[0].ChannelUrl -eq 'https://www.youtube.com/channel/UCtrad' -and $subscriptionVariants[0].ChannelName -eq $traditionalName) 'Takeout subscriptions recognize Traditional Chinese headers'
+    $subscriptionVariants = Import-CsvFixture 'ImportSubscriptionsAsync' 'Channel Id,Channel Url,Channel Title'
+    Assert ($subscriptionVariants.Count -eq 0) 'Header-only subscription CSV imports no rows'
+    $subscriptionVariants = Import-CsvFixture 'ImportSubscriptionsAsync' ''
+    Assert ($subscriptionVariants.Count -eq 0) 'Empty subscription CSV imports no rows'
+    $channelTitle = 'Channel Title'
+    $subscriptionVariants = Import-CsvFixture 'ImportSubscriptionsAsync' ("UCnamed,https://www.youtube.com/channel/UCnamed,Title`nUCsecond,https://www.youtube.com/channel/UCsecond," + $channelTitle)
+    Assert ($subscriptionVariants.Count -eq 2 -and $subscriptionVariants[0].ChannelId -eq 'UCnamed' -and $subscriptionVariants[0].ChannelName -eq 'Title' -and $subscriptionVariants[1].ChannelId -eq 'UCsecond' -and $subscriptionVariants[1].ChannelName -eq $channelTitle) 'Headerless subscription CSV retains Title and Channel Title channels'
     $history = Import-CsvFixture 'ImportHistoryAsync' @'
 Video ID,Title,Time
  aBcDeFgHiJk,"First line

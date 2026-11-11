@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -144,7 +145,7 @@ namespace uYouWin.Services.YouTube
 
             JToken result = await _client.GetAsync(
                 "videos",
-                "part=snippet,contentDetails&id=" +
+                "part=snippet,contentDetails,statistics,player&maxWidth=480&id=" +
                 Uri.EscapeDataString(videoId),
                 cancellationToken);
 
@@ -163,6 +164,8 @@ namespace uYouWin.Services.YouTube
 
             video.Duration =
                 ParseIso8601Duration(isoDuration);
+            ApplyVideoStatistics(video, item["statistics"]);
+            ApplyPlayerDimensions(video, item["player"]);
             VisitedUrlCache.Save(video);
             return video;
         }
@@ -178,7 +181,7 @@ namespace uYouWin.Services.YouTube
 
             JToken result = await _client.GetAsync(
                 "channels",
-                "part=snippet,statistics,contentDetails&id=" +
+                "part=snippet,statistics,contentDetails,brandingSettings&id=" +
                 Uri.EscapeDataString(channelId),
                 cancellationToken);
 
@@ -195,6 +198,7 @@ namespace uYouWin.Services.YouTube
                 Name = (string)snippet?["title"],
                 Description = (string)snippet?["description"],
                 ThumbnailUrl = GetBestThumbnailUrl(snippet?["thumbnails"]),
+                BannerUrl = (string)item["brandingSettings"]?["image"]?["bannerExternalUrl"],
                 WebUrl = "https://www.youtube.com/channel/" + channelId,
                 PublishedAt = (DateTime?)snippet?["publishedAt"],
                 Country = (string)snippet?["country"],
@@ -298,6 +302,23 @@ namespace uYouWin.Services.YouTube
             string videoId,
             CancellationToken cancellationToken)
         {
+            return (await GetCommentsPageCoreAsync(videoId, null, 20, cancellationToken)).Comments;
+        }
+
+        public Task<VideoCommentPage> GetCommentsPageAsync(
+            string videoId,
+            string pageToken,
+            CancellationToken cancellationToken)
+        {
+            return GetCommentsPageCoreAsync(videoId, pageToken, 10, cancellationToken);
+        }
+
+        private async Task<VideoCommentPage> GetCommentsPageCoreAsync(
+            string videoId,
+            string pageToken,
+            int pageSize,
+            CancellationToken cancellationToken)
+        {
             if (string.IsNullOrWhiteSpace(videoId))
                 throw new ArgumentException(
                     "Video ID cannot be empty.",
@@ -305,20 +326,21 @@ namespace uYouWin.Services.YouTube
 
             JToken result = await _client.GetAsync(
                 "commentThreads",
-                "part=snippet&textFormat=plainText&maxResults=20&videoId=" +
-                Uri.EscapeDataString(videoId),
+                "part=snippet&textFormat=plainText&maxResults=" + pageSize + "&videoId=" +
+                Uri.EscapeDataString(videoId) +
+                (string.IsNullOrEmpty(pageToken) ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken)),
                 cancellationToken);
 
-            var comments = new List<VideoComment>();
+            var page = new VideoCommentPage { NextPageToken = (string)result["nextPageToken"] };
             JToken items = result["items"];
 
             if (items == null)
-                return comments;
+                return page;
 
             foreach (JToken item in items)
             {
-                JToken snippet =
-                    item["snippet"]?["topLevelComment"]?["snippet"];
+                JToken topLevelComment = item["snippet"]?["topLevelComment"];
+                JToken snippet = topLevelComment?["snippet"];
 
                 if (snippet == null)
                     continue;
@@ -328,8 +350,9 @@ namespace uYouWin.Services.YouTube
                 if (snippet["publishedAt"] != null)
                     published = (DateTime)snippet["publishedAt"];
 
-                comments.Add(new VideoComment
+                page.Comments.Add(new VideoComment
                 {
+                    Id = (string)topLevelComment["id"] ?? (string)item["id"],
                     Author = (string)snippet["authorDisplayName"],
                     Text = (string)snippet["textDisplay"],
                     ThumbnailUrl = (string)snippet["authorProfileImageUrl"],
@@ -339,7 +362,75 @@ namespace uYouWin.Services.YouTube
                 });
             }
 
-            return comments;
+            return page;
+        }
+
+        public async Task<PlaylistSearchPage> GetChannelPlaylistsPageAsync(
+            string channelId, string pageToken, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(channelId))
+                throw new ArgumentException("Channel ID cannot be empty.", nameof(channelId));
+
+            JToken result = await _client.GetAsync("playlists",
+                "part=snippet,contentDetails&maxResults=25&channelId=" + Uri.EscapeDataString(channelId) +
+                (string.IsNullOrEmpty(pageToken) ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken)),
+                cancellationToken);
+            var page = new PlaylistSearchPage { NextPageToken = (string)result["nextPageToken"] };
+            foreach (JToken item in result["items"] ?? new JArray())
+            {
+                string id = (string)item["id"];
+                if (string.IsNullOrWhiteSpace(id))
+                    continue;
+
+                JToken snippet = item["snippet"];
+                JToken countToken = item["contentDetails"]?["itemCount"];
+                long count;
+                long? itemCount = countToken != null &&
+                    (countToken.Type == JTokenType.Integer || countToken.Type == JTokenType.String) &&
+                    long.TryParse((string)countToken, NumberStyles.Integer, CultureInfo.InvariantCulture, out count) && count >= 0
+                    ? (long?)count : null;
+                page.Playlists.Add(new RemotePlaylist
+                {
+                    Id = id,
+                    Title = (string)snippet?["title"],
+                    Description = (string)snippet?["description"],
+                    ThumbnailUrl = GetBestThumbnailUrl(snippet?["thumbnails"]),
+                    ChannelId = (string)snippet?["channelId"],
+                    ChannelTitle = (string)snippet?["channelTitle"],
+                    ItemCount = itemCount
+                });
+            }
+            return page;
+        }
+
+        public async Task<VideoSearchPage> GetPlaylistVideosPageAsync(
+            string playlistId, string pageToken, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(playlistId))
+                throw new ArgumentException("Playlist ID cannot be empty.", nameof(playlistId));
+
+            JToken result = await _client.GetAsync("playlistItems",
+                "part=snippet&maxResults=25&playlistId=" + Uri.EscapeDataString(playlistId) +
+                (string.IsNullOrEmpty(pageToken) ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken)),
+                cancellationToken);
+            var videos = new List<Video>();
+            foreach (JToken item in result["items"] ?? new JArray())
+            {
+                JToken snippet = item["snippet"];
+                string id = (string)snippet?["resourceId"]?["videoId"];
+                if (string.IsNullOrWhiteSpace(id))
+                    continue;
+
+                Video video = ParseVideoFromSnippet(id, snippet);
+                video.ChannelId = (string)snippet?["videoOwnerChannelId"];
+                video.ChannelTitle = (string)snippet?["videoOwnerChannelTitle"];
+                videos.Add(video);
+            }
+            if (videos.Count > 0)
+                await EnrichWithContentDetailsAsync(videos, videos.Select(video => video.Id).Distinct().ToList(),
+                    cancellationToken, removeUnavailable: true);
+
+            return new VideoSearchPage { Videos = videos, NextPageToken = (string)result["nextPageToken"] };
         }
 
         public async Task<List<Video>> GetPlaylistVideosAsync(string playlistId, CancellationToken cancellationToken)
@@ -368,11 +459,17 @@ namespace uYouWin.Services.YouTube
             return (await GetPopularVideosPageAsync(regionCode, null, cancellationToken)).Videos;
         }
 
-        public async Task<VideoSearchPage> GetPopularVideosPageAsync(string regionCode, string pageToken, CancellationToken cancellationToken)
+        public Task<VideoSearchPage> GetPopularVideosPageAsync(string regionCode, string pageToken, CancellationToken cancellationToken)
+        {
+            return GetPopularVideosPageAsync(regionCode, null, pageToken, cancellationToken);
+        }
+
+        public async Task<VideoSearchPage> GetPopularVideosPageAsync(string regionCode, string categoryId, string pageToken, CancellationToken cancellationToken)
         {
             JToken result = await _client.GetAsync("videos",
-                "part=snippet,contentDetails&chart=mostPopular&maxResults=25" +
+                "part=snippet,contentDetails,statistics,player&maxWidth=480&chart=mostPopular&maxResults=25" +
                 (string.IsNullOrWhiteSpace(regionCode) ? "" : "&regionCode=" + Uri.EscapeDataString(regionCode)) +
+                (string.IsNullOrWhiteSpace(categoryId) ? "" : "&videoCategoryId=" + Uri.EscapeDataString(categoryId)) +
                 (string.IsNullOrEmpty(pageToken) ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken)),
                 cancellationToken);
             var videos = new List<Video>();
@@ -380,6 +477,8 @@ namespace uYouWin.Services.YouTube
             {
                 Video video = ParseVideoFromSnippet((string)item["id"], item["snippet"]);
                 video.Duration = ParseIso8601Duration((string)item["contentDetails"]?["duration"]);
+                ApplyVideoStatistics(video, item["statistics"]);
+                ApplyPlayerDimensions(video, item["player"]);
                 videos.Add(video);
             }
             return new VideoSearchPage { Videos = videos, NextPageToken = (string)result["nextPageToken"] };
@@ -388,21 +487,25 @@ namespace uYouWin.Services.YouTube
         private async Task EnrichWithContentDetailsAsync(
             List<Video> videos,
             List<string> videoIds,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool removeUnavailable = false)
         {
             JToken detailsResult = await _client.GetAsync(
                 "videos",
-                "part=contentDetails&id=" +
+                "part=contentDetails,statistics,player&maxWidth=480&id=" +
                 Uri.EscapeDataString(string.Join(",", videoIds)),
                 cancellationToken);
 
             JToken detailItems = detailsResult["items"];
 
             if (detailItems == null)
+            {
+                if (removeUnavailable)
+                    videos.Clear();
                 return;
+            }
 
-            var durationById =
-                new Dictionary<string, double>();
+            var detailsById = new Dictionary<string, JToken>();
 
             foreach (JToken detailItem in detailItems)
             {
@@ -411,18 +514,44 @@ namespace uYouWin.Services.YouTube
                 if (string.IsNullOrEmpty(id))
                     continue;
 
-                durationById[id] =
-                    ParseIso8601Duration(
-                        (string)detailItem["contentDetails"]?["duration"]);
+                detailsById[id] = detailItem;
             }
+
+            if (removeUnavailable)
+                videos.RemoveAll(video => !detailsById.ContainsKey(video.Id));
 
             foreach (Video video in videos)
             {
-                double duration;
-
-                if (durationById.TryGetValue(video.Id, out duration))
-                    video.Duration = duration;
+                JToken details;
+                if (detailsById.TryGetValue(video.Id, out details))
+                {
+                    video.Duration = ParseIso8601Duration((string)details["contentDetails"]?["duration"]);
+                    ApplyVideoStatistics(video, details["statistics"]);
+                    ApplyPlayerDimensions(video, details["player"]);
+                }
             }
+        }
+
+        private static void ApplyPlayerDimensions(Video video, JToken player)
+        {
+            video.EmbedWidth = ParsePositiveDimension(player?["embedWidth"]);
+            video.EmbedHeight = ParsePositiveDimension(player?["embedHeight"]);
+        }
+
+        private static int? ParsePositiveDimension(JToken value)
+        {
+            if (value == null || (value.Type != JTokenType.Integer && value.Type != JTokenType.String))
+                return null;
+            int dimension;
+            return int.TryParse((string)value, NumberStyles.Integer, CultureInfo.InvariantCulture, out dimension) && dimension > 0
+                ? (int?)dimension : null;
+        }
+
+        private static void ApplyVideoStatistics(Video video, JToken statistics)
+        {
+            video.ViewCount = (long?)statistics?["viewCount"];
+            video.LikeCount = (long?)statistics?["likeCount"];
+            video.CommentCount = (long?)statistics?["commentCount"];
         }
 
         private static Video ParseVideoFromSnippet(

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -19,6 +19,7 @@ using uYouWin.Models;
 using uYouWin.Services.Archive;
 using uYouWin.Services.Playback;
 using uYouWin.Services.Preferences;
+using uYouWin.Services.Localization;
 using uYouWin.Services.YouTube;
 
 namespace uYouWin.Views
@@ -29,7 +30,7 @@ namespace uYouWin.Views
     public partial class SettingsPage : Page
     {
         private readonly YouTubeApiSettings _settings;
-        private readonly AppPreferences _preferences;
+        private bool _synchronizingLanguage = true;
         private readonly PlaybackSettings _playbackSettings;
 
         public SettingsPage()
@@ -41,11 +42,9 @@ namespace uYouWin.Views
             ProviderNameTextBox.Text = _settings.ProviderName;
             BaseUrlTextBox.Text = _settings.BaseUrl;
             ApiKeyPasswordBox.Password = _settings.ApiKey ?? string.Empty;
-            EnabledCheckBox.IsChecked = _settings.IsEnabled;
+            EnabledCheckBox.IsOn = _settings.IsEnabled;
 
-            _preferences = AppPreferencesStore.Load();
-
-            RecommendationRegionTextBox.Text = _preferences.RecommendationRegion;
+            RecommendationRegionTextBox.Text = AppPreferencesStore.Load().RecommendationRegion;
 
             _playbackSettings = PlaybackSettingsStore.Load();
 
@@ -53,6 +52,38 @@ namespace uYouWin.Views
             AudioQualityComboBox.SelectedValue = _playbackSettings.TargetAudioBitrateKbps.ToString();
             if (VideoQualityComboBox.SelectedIndex < 0) VideoQualityComboBox.SelectedIndex = 2;
             if (AudioQualityComboBox.SelectedIndex < 0) AudioQualityComboBox.SelectedIndex = 0;
+            SynchronizeLanguageSelection();
+            Loaded += (sender, args) => SynchronizeLanguageSelection();
+        }
+
+        private void SynchronizeLanguageSelection()
+        {
+            _synchronizingLanguage = true;
+            try { AppLanguageComboBox.SelectedValue = LocalizationService.Instance.CurrentLanguage; }
+            finally { _synchronizingLanguage = false; }
+        }
+
+        private void AppLanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingLanguage || !IsLoaded) return;
+            string language = AppLanguageComboBox.SelectedValue as string;
+            if (language == null || language == LocalizationService.Instance.CurrentLanguage) return;
+            try
+            {
+                AppPreferencesStore.SaveLanguage(language);
+                LocalizationService.Instance.ApplyLanguage(language);
+                ShowSuccess(AppLanguageStatusTextBlock, "Display language saved.");
+            }
+            catch (Exception ex)
+            {
+                SynchronizeLanguageSelection();
+                ShowError(AppLanguageStatusTextBlock, "Failed to save display language: {0}", ex.Message);
+            }
+        }
+
+        private static void SetStatus(TextBlock textBlock, string source, params object[] arguments)
+        {
+            LocalizationService.Instance.SetText(textBlock, TextBlock.TextProperty, source, arguments);
         }
 
         private void SaveButton_Click(object sender, RoutedEventArgs e)
@@ -60,14 +91,12 @@ namespace uYouWin.Views
             _settings.ProviderName = ProviderNameTextBox.Text;
             _settings.BaseUrl = BaseUrlTextBox.Text;
             _settings.ApiKey = ApiKeyPasswordBox.Password;
-            _settings.IsEnabled = EnabledCheckBox.IsChecked == true;
-
-            _preferences.RecommendationRegion = RecommendationRegionTextBox.Text;
+            _settings.IsEnabled = EnabledCheckBox.IsOn == true;
 
             try
             {
                 YouTubeApiSettingsStore.Save(_settings);
-                AppPreferencesStore.Save(_preferences);
+                AppPreferencesStore.SaveRecommendationRegion(RecommendationRegionTextBox.Text);
 
                 App.RefreshYouTubeApiSettings();
 
@@ -75,13 +104,13 @@ namespace uYouWin.Views
             }
             catch (Exception ex)
             {
-                ShowError(StatusTextBlock, "Failed to save settings: " + ex.Message);
+                ShowError(StatusTextBlock, "Failed to save settings: {0}", ex.Message);
             }
         }
 
         private async void TestConnectionButton_Click(object sender, RoutedEventArgs e)
         {
-            StatusTextBlock.Text = "Testing connection...";
+            SetStatus(StatusTextBlock, "Testing connection...");
 
             var testSettings = new YouTubeApiSettings
             {
@@ -102,49 +131,42 @@ namespace uYouWin.Views
                         "US",
                         CancellationToken.None);
 
-                    StatusTextBlock.Text =
-                        "Connection succeeded. Received " +
-                        results.Count +
-                        " result(s).";
+                    SetStatus(StatusTextBlock, "Connection succeeded. Received {0} result(s).", results.Count);
 
                     MessageBox.Show(
-                        "Successfully connected to \"" + testSettings.ProviderName + "\".\n\n" +
-                        "Received " + results.Count + " result(s) for a test search.",
-                        "Test Connection",
+                        LocalizationService.Instance.Format("Successfully connected to \"{0}\".\n\nReceived {1} result(s) for a test search.", testSettings.ProviderName, results.Count),
+                        LocalizationService.Instance.Translate("Test Connection"),
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
                 }
             }
             catch (YouTubeApiKeyMissingException)
             {
-                StatusTextBlock.Text =
-                    "Please enter an API key before testing the connection.";
+                SetStatus(StatusTextBlock, "Please enter an API key before testing the connection.");
 
                 MessageBox.Show(
-                    "Please enter an API key before testing the connection.",
-                    "Test Connection",
+                    LocalizationService.Instance.Translate("Please enter an API key before testing the connection."),
+                    LocalizationService.Instance.Translate("Test Connection"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
             }
             catch (YouTubeApiException ex)
             {
-                StatusTextBlock.Text =
-                    "Connection failed: " + ex.Message;
+                SetStatus(StatusTextBlock, "Connection failed: {0}", ex.Message);
 
                 MessageBox.Show(
-                    "Connection failed:\n\n" + ex.Message,
-                    "Test Connection",
+                    LocalizationService.Instance.Format("Connection failed:\n\n{0}", ex.Message),
+                    LocalizationService.Instance.Translate("Test Connection"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
             }
             catch (Exception ex)
             {
-                StatusTextBlock.Text =
-                    "Unexpected error: " + ex.Message;
+                SetStatus(StatusTextBlock, "Unexpected error: {0}", ex.Message);
 
                 MessageBox.Show(
-                    "Unexpected error:\n\n" + ex.Message,
-                    "Test Connection",
+                    LocalizationService.Instance.Format("Unexpected error:\n\n{0}", ex.Message),
+                    LocalizationService.Instance.Translate("Test Connection"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
             }
@@ -171,26 +193,32 @@ namespace uYouWin.Views
             try
             {
                 PlaybackSettingsStore.Save(_playbackSettings);
-                AppPreferencesStore.Save(_preferences);
 
                 ShowSuccess(PlaybackSettingsStatusTextBlock, "Saved. Applies to the next video opened.");
             }
             catch (Exception ex)
             {
-                ShowError(PlaybackSettingsStatusTextBlock, "Failed to save playback settings: " + ex.Message);
+                ShowError(PlaybackSettingsStatusTextBlock, "Failed to save playback settings: {0}", ex.Message);
             }
         }
 
-        private static void ShowSuccess(TextBlock textBlock, string message)
+        private void ShowSuccess(TextBlock textBlock, string message)
         {
-            textBlock.Text = "\u2705 " + message;
-            textBlock.Foreground = new SolidColorBrush(Colors.Green);
+            SetStatus(textBlock, string.Empty);
+            LocalizationService.Instance.SetText(SettingsSavedInfoBar, uYouWin.Controls.InfoBar.MessageProperty, message);
+            SettingsSavedInfoBar.IsOpen = true;
         }
 
-        private static void ShowError(TextBlock textBlock, string message)
+        private void ShowError(TextBlock textBlock, string message, params object[] arguments)
         {
-            textBlock.Text = message;
+            SettingsSavedInfoBar.IsOpen = false;
+            SetStatus(textBlock, message, arguments);
             textBlock.Foreground = new SolidColorBrush(Colors.Red);
+        }
+
+        private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
+        {
+            SettingsSavedInfoBar.IsOpen = false;
         }
 
         private async void ImportSubscriptions_Click(object sender, RoutedEventArgs e)
@@ -200,21 +228,24 @@ namespace uYouWin.Views
             if (path == null)
                 return;
 
-            ArchiveImportStatusTextBlock.Text = "Importing subscriptions...";
+            SetStatus(ArchiveImportStatusTextBlock, "Importing subscriptions...");
 
             try
             {
                 var importer = new GoogleTakeoutImporter();
 
                 var items = await Task.Run(() => importer.ImportSubscriptionsAsync(path, CancellationToken.None));
-                if (items.Count == 0) throw new System.IO.InvalidDataException("No subscription records found. Select a subscriptions CSV.");
+                if (items.Count == 0)
+                {
+                    SetStatus(ArchiveImportStatusTextBlock, "No subscription records found. Select a subscriptions CSV.");
+                    return;
+                }
                 await App.LibraryService.ImportSubscriptionsAsync(items);
-                ArchiveImportStatusTextBlock.Text = "Processed " + items.Count + " subscriptions.";
+                SetStatus(ArchiveImportStatusTextBlock, "Processed {0} subscriptions.", items.Count);
             }
             catch (Exception ex)
             {
-                ArchiveImportStatusTextBlock.Text =
-                    "Failed to import subscriptions: " + ex.Message;
+                SetStatus(ArchiveImportStatusTextBlock, "Failed to import subscriptions: {0}", ex.Message);
             }
 
             await Task.CompletedTask;
@@ -230,11 +261,15 @@ namespace uYouWin.Views
             try
             {
                 var items = await Task.Run(() => new GoogleTakeoutImporter().ImportHistoryAsync(path, CancellationToken.None));
-                if (items.Count == 0) throw new System.IO.InvalidDataException("No watch records found. Select a watch-history CSV.");
+                if (items.Count == 0)
+                {
+                    SetStatus(ArchiveImportStatusTextBlock, "No watch records found. Select a watch-history CSV.");
+                    return;
+                }
                 await App.LibraryService.ImportHistoryAsync(items);
-                ArchiveImportStatusTextBlock.Text = "Processed " + items.Count + " watch-history entries.";
+                SetStatus(ArchiveImportStatusTextBlock, "Processed {0} watch-history entries.", items.Count);
             }
-            catch (Exception ex) { ArchiveImportStatusTextBlock.Text = ex.Message; }
+            catch (Exception ex) { SetStatus(ArchiveImportStatusTextBlock, "Import failed: {0}", ex.Message); }
         }
 
         private async void ImportPlaylists_Click(object sender, RoutedEventArgs e)
@@ -247,11 +282,15 @@ namespace uYouWin.Views
             try
             {
                 var items = await Task.Run(() => new GoogleTakeoutImporter().ImportPlaylistsAsync(path, CancellationToken.None));
-                if (items.Count == 0) throw new System.IO.InvalidDataException("No playlist videos found. Select a playlist videos CSV.");
+                if (items.Count == 0)
+                {
+                    SetStatus(ArchiveImportStatusTextBlock, "No playlist videos found. Select a playlist videos CSV.");
+                    return;
+                }
                 await App.LibraryService.ImportPlaylistsAsync(items);
-                ArchiveImportStatusTextBlock.Text = "Processed " + items.Count + " playlists.";
+                SetStatus(ArchiveImportStatusTextBlock, "Processed {0} playlists.", items.Count);
             }
-            catch (Exception ex) { ArchiveImportStatusTextBlock.Text = ex.Message; }
+            catch (Exception ex) { SetStatus(ArchiveImportStatusTextBlock, "Import failed: {0}", ex.Message); }
         }
 
         private async void ImportSearchHistory_Click(object sender, RoutedEventArgs e)
@@ -264,19 +303,23 @@ namespace uYouWin.Views
             try
             {
                 var items = await Task.Run(() => new GoogleTakeoutImporter().ImportSearchHistoryAsync(path, CancellationToken.None));
-                if (items.Count == 0) throw new System.IO.InvalidDataException("No search records found. Select a search-history CSV.");
+                if (items.Count == 0)
+                {
+                    SetStatus(ArchiveImportStatusTextBlock, "No search records found. Select a search-history CSV.");
+                    return;
+                }
                 await App.LibraryService.ImportSearchHistoryAsync(items);
-                ArchiveImportStatusTextBlock.Text = "Processed " + items.Count + " search-history entries.";
+                SetStatus(ArchiveImportStatusTextBlock, "Processed {0} search-history entries.", items.Count);
             }
-            catch (Exception ex) { ArchiveImportStatusTextBlock.Text = ex.Message; }
+            catch (Exception ex) { SetStatus(ArchiveImportStatusTextBlock, "Import failed: {0}", ex.Message); }
         }
 
         private string PickArchiveFile()
         {
             var dialog = new OpenFileDialog
             {
-                Filter = "Takeout CSV files (*.csv)|*.csv",
-                Title = "Select an archive export file"
+                Filter = LocalizationService.Instance.Translate("Takeout CSV files (*.csv)") + "|*.csv",
+                Title = LocalizationService.Instance.Translate("Select an archive export file")
             };
 
             bool? result = dialog.ShowDialog();

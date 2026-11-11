@@ -1,11 +1,14 @@
+param([string]$AssemblyPath)
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($AssemblyPath)) { $AssemblyPath = $env:UYOUWIN_TEST_ASSEMBLY_PATH }
+if ([string]::IsNullOrWhiteSpace($AssemblyPath)) { $AssemblyPath = Join-Path $PSScriptRoot '..\bin\Release\uYouWin.exe' }
+$AssemblyPath = (Resolve-Path $AssemblyPath).Path
+$bin = Split-Path $AssemblyPath
 Add-Type -AssemblyName PresentationFramework
-$bin = Join-Path (Split-Path $PSScriptRoot) 'bin\Debug'
 foreach ($file in Get-ChildItem $bin -Filter '*.dll') {
     try { [void][Reflection.Assembly]::LoadFrom($file.FullName) } catch [BadImageFormatException] { }
 }
 $assembly = [Reflection.Assembly]::LoadFrom((Join-Path $bin 'uYouWin.exe'))
-$controls = [Reflection.Assembly]::LoadFrom((Join-Path $bin 'Microsoft.Toolkit.Wpf.UI.Controls.dll'))
 function Assert($condition, [string]$message) {
     if (!$condition) { throw ('FAIL: ' + $message) }
     Write-Output ('PASS: ' + $message)
@@ -15,7 +18,7 @@ $window = $null
 $player = $null
 try {
     $viewport = [Activator]::CreateInstance($assembly.GetType('uYouWin.Views.VideoViewport'))
-    $element = [Activator]::CreateInstance($controls.GetType('Microsoft.Toolkit.Wpf.UI.Controls.MediaPlayerElement'))
+    $element = [Activator]::CreateInstance($assembly.GetType('uYouWin.Views.PlaybackSurfaceHost'))
     [void]$viewport.Children.Add($element)
     $window = New-Object Windows.Window
     $window.ShowInTaskbar = $false
@@ -30,14 +33,11 @@ try {
     $window.UpdateLayout()
     $native = $element.GetUwpInternalObject()
     Assert ($null -ne $native) 'Real toolkit host exposes a native UWP MediaPlayerElement'
-    $setPlayer = $native.GetType().GetMethod('SetMediaPlayer')
-    $player = [Activator]::CreateInstance($setPlayer.GetParameters()[0].ParameterType)
-    for ($i = 0; $i -lt 3; $i++) {
-        [void]$setPlayer.Invoke($native, [object[]]@($player))
-        [void]$setPlayer.Invoke($native, [object[]]@($null))
-        [void]$setPlayer.Invoke($native, [object[]]@($null))
-    }
-    Assert $true 'Repeated native attach/detach accepts null without the toolkit wrapper exception'
+    $bind = $element.GetType().GetMethod('BindPlayer', [Reflection.BindingFlags]'Instance,NonPublic')
+    $player = [Activator]::CreateInstance($bind.GetParameters()[0].ParameterType)
+    [void]$bind.Invoke($element, [object[]]@($player))
+    [void]$bind.Invoke($element, [object[]]@($player))
+    Assert $true 'Persistent host accepts repeated binding of the same player'
     foreach ($size in @(@(640,480), @(1200,800), @(800,600))) {
         $window.Width = $size[0]
         $window.Height = $size[1]
@@ -58,6 +58,7 @@ try {
     }
     throw
 } finally {
+    if ($element) { [void]$element.GetType().GetMethod('Shutdown', [Reflection.BindingFlags]'Instance,NonPublic').Invoke($element, @()) }
     if ($window) { $window.Close() }
     if ($player -is [IDisposable]) { $player.Dispose() }
     $app.Shutdown()

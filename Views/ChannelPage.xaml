@@ -1,17 +1,20 @@
 <Page x:Class="uYouWin.Views.ChannelPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:loc="clr-namespace:uYouWin.Services.Localization"
       xmlns:local="clr-namespace:uYouWin.Views"
       Title="Channel"
       Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}"
       Background="{DynamicResource SystemControlPageBackgroundChromeLowBrush}">
     <Page.Resources>
+        <local:BoundedImageConverter x:Key="BoundedImageConverter" />
         <Style TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
         </Style>
     </Page.Resources>
     <DockPanel Margin="24">
         <StackPanel DockPanel.Dock="Top">
+            <Image x:Name="ChannelBanner" Visibility="Collapsed" Height="120" Stretch="UniformToFill" Margin="0,0,0,12" />
             <DockPanel>
                 <Image x:Name="ChannelAvatar" Width="64" Height="64" Stretch="Uniform" Margin="0,0,12,0" />
                 <StackPanel>
@@ -20,20 +23,26 @@
                 </StackPanel>
             </DockPanel>
             <TextBlock x:Name="StatisticsText" TextWrapping="Wrap" Margin="0,8" />
-            <Button x:Name="SubscribeButton" Content="Subscribe" HorizontalAlignment="Left" Click="Subscribe_Click" />
+            <Button x:Name="SubscribeButton" Content="{loc:Loc Source='Subscribe'}" HorizontalAlignment="Left" Click="Subscribe_Click" />
             <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,8" />
         </StackPanel>
-        <TabControl>
-            <TabItem Header="Videos">
+        <TabControl Style="{DynamicResource PrimaryPageTabControlStyle}" x:Name="ChannelTabs" SelectionChanged="ChannelTabs_SelectionChanged">
+            <TabItem Header="{loc:Loc Source='Uploads'}">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="Recent public uploads from this channel" Margin="8" />
-                    <Button x:Name="LoadMoreButton" DockPanel.Dock="Bottom" Content="Load more uploads"
+                    <TabControl Style="{DynamicResource SecondaryPageTabControlStyle}" x:Name="UploadFilters" DockPanel.Dock="Top" SelectionChanged="UploadFilters_SelectionChanged">
+                        <TabItem Header="{loc:Loc Source='All uploads'}" />
+                        <TabItem Header="{loc:Loc Source='Videos'}" />
+                        <TabItem Header="{loc:Loc Source='Shorts'}" />
+                    </TabControl>
+                    <TextBlock x:Name="UploadsStatusText" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="8" />
+                    <Button x:Name="LoadMoreButton" DockPanel.Dock="Bottom" Content="{loc:Loc Source='Load more uploads'}"
                             HorizontalAlignment="Center" Margin="8" IsEnabled="False" Click="LoadMore_Click" />
-        <ListBox x:Name="VideosList" MouseDoubleClick="VideosList_MouseDoubleClick" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox x:Name="VideosList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" MouseDoubleClick="VideosList_MouseDoubleClick" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <DockPanel Margin="8">
-                        <Image Source="{Binding ThumbnailUrl}" Width="140" Height="80" Stretch="Uniform" Margin="0,0,12,0" />
+                        <Image Width="140" Height="80" Stretch="Uniform" Margin="0,0,12,0"
+                               Source="{Binding ThumbnailUrl, Converter={StaticResource BoundedImageConverter}, ConverterParameter=280}" />
                         <StackPanel>
                             <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold" />
                             <TextBlock Text="{Binding PublishedAt, StringFormat=d}" />
@@ -45,13 +54,80 @@
         </ListBox>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="About">
+            <TabItem x:Name="PlaylistsTab" Header="{loc:Loc Source='Playlists'}">
+                <DockPanel>
+                    <TextBlock x:Name="PlaylistsStatusText" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="8" />
+                    <Button x:Name="PlaylistsLoadMoreButton" DockPanel.Dock="Bottom" Content="{loc:Loc Source='Load more playlists'}"
+                            HorizontalAlignment="Center" Margin="8" Click="PlaylistsLoadMore_Click" />
+                    <ListBox x:Name="PlaylistsList" VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             MouseDoubleClick="PlaylistsList_MouseDoubleClick" KeyDown="PlaylistsList_KeyDown">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="8">
+                                    <Image Width="140" Height="80" Stretch="Uniform" Margin="0,0,12,0"
+                                           Source="{Binding ThumbnailUrl, Converter={StaticResource BoundedImageConverter}, ConverterParameter=280}" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                                        <TextBlock><Run Text="{Binding ItemCount}"/><Run Text=" "/><Run Text="{loc:Loc Source='videos'}"/></TextBlock>
+                                        <Button HorizontalAlignment="Left" Margin="0,6,0,0" Click="SavePlaylist_Click" IsEnabled="{Binding CanSave}">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                    <Setter Property="Content" Value="{loc:Loc Source='Add to my playlists'}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSaving}" Value="True">
+                                                            <Setter Property="Content" Value="{loc:Loc Source='Adding…'}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsSaved}" Value="True">
+                                                            <Setter Property="Content" Value="{loc:Loc Source='Added to my playlists'}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </TabItem>
+            <TabItem x:Name="PostsTab" Header="{loc:Loc Source='Posts'}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <WrapPanel Margin="8">
+                            <Button x:Name="PostsRefreshButton" Content="{loc:Loc Source='Refresh'}" Click="PostsRefresh_Click" Margin="0,0,8,0" />
+                            <Button Content="{loc:Loc Source='Open posts on YouTube'}" Click="OpenChannelPosts_Click" />
+                        </WrapPanel>
+                        <TextBlock x:Name="PostsStatusText" TextWrapping="Wrap" Margin="8" />
+                    </StackPanel>
+                    <Button x:Name="PostsLoadMoreButton" DockPanel.Dock="Bottom" Content="{loc:Loc Source='Load more posts'}" HorizontalAlignment="Center" Margin="8" Click="PostsLoadMore_Click" />
+                    <ListBox x:Name="PostsList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="8">
+                                    <DockPanel>
+                                        <Image Width="40" Height="40" Stretch="Uniform" Margin="0,0,8,0" Source="{Binding AuthorThumbnailUrl, Converter={StaticResource BoundedImageConverter}, ConverterParameter=80}" />
+                                        <StackPanel><TextBlock Text="{Binding AuthorName}" FontWeight="SemiBold" /><TextBlock Text="{Binding PublishedText}" /></StackPanel>
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Margin="0,8" />
+                                    <Image Source="{Binding ImageUrl, Converter={StaticResource BoundedImageConverter}, ConverterParameter=600}" MaxWidth="300" MaxHeight="200" Stretch="Uniform" HorizontalAlignment="Left" />
+                                    <TextBlock Margin="0,4"><Run Text="{loc:Loc Source='Likes:'}"/><Run Text=" "/><Run Text="{Binding LikeCountText}"/></TextBlock>
+                                    <Button Content="{loc:Loc Source='Open post on YouTube'}" HorizontalAlignment="Left" Click="OpenPost_Click" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="{loc:Loc Source='About'}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12">
                         <TextBlock x:Name="DescriptionText" TextWrapping="Wrap" Margin="0,0,0,16" />
                         <TextBlock x:Name="ChannelDetails" TextWrapping="Wrap" />
                         <TextBox x:Name="ChannelUrl" IsReadOnly="True" BorderThickness="0" Background="Transparent" Margin="0,12" />
-                        <TextBlock Text="Public API counts may be rounded or hidden. Private analytics and personalized recommendations are not available here."
+                        <TextBlock Text="{loc:Loc Source='Public API counts may be rounded or hidden. Private analytics and personalized recommendations are not available here.'}"
                                    TextWrapping="Wrap" Margin="0,8" />
                     </StackPanel>
                 </ScrollViewer>

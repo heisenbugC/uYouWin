@@ -16,6 +16,15 @@ namespace uYouWin.Services.Playback
             _streamSource;
 
         private bool _disposed;
+        private bool _isPlaybackRequested;
+        public bool IsPlaybackRequested => _isPlaybackRequested;
+        private readonly object _seekLock = new object();
+        private double? _queuedSeek;
+        private double _seekTarget;
+        private bool _isSeeking;
+
+        public bool IsSeeking { get { lock (_seekLock) return _isSeeking; } }
+        public double DisplayPosition { get { lock (_seekLock) return _queuedSeek ?? (_isSeeking ? _seekTarget : Position); } }
 
         public MediaPlayer Player
         {
@@ -34,9 +43,12 @@ namespace uYouWin.Services.Playback
         {
             Player =
                 new MediaPlayer();
+            Player.AutoPlay = false;
 
             Player.AudioCategory =
                 MediaPlayerAudioCategory.Movie;
+            Player.PlaybackSession.SeekCompleted += PlaybackSession_SeekCompleted;
+            Player.MediaFailed += Player_MediaFailed;
         }
 
         public async Task OpenAsync(
@@ -51,14 +63,17 @@ namespace uYouWin.Services.Playback
 
             CloseSource();
 
-            _streamSource =
+            var streamSource =
                 await YouTubeMediaStreamSource.CreateAsync(
                     resource,
                     cancellationToken);
-
-            _mediaSource =
-                MediaSource.CreateFromMediaStreamSource(
-                    _streamSource.Source);
+            if (cancellationToken.IsCancellationRequested || _disposed)
+            {
+                streamSource.Dispose();
+                cancellationToken.ThrowIfCancellationRequested();
+                ThrowIfDisposed();
+            }
+            _streamSource = streamSource;
 
             var opened = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Windows.Foundation.TypedEventHandler<MediaPlayer, object> onOpened = (s, e) => opened.TrySetResult(true);
@@ -68,11 +83,17 @@ namespace uYouWin.Services.Playback
             Player.MediaFailed += onFailed;
             try
             {
+                _mediaSource = MediaSource.CreateFromMediaStreamSource(_streamSource.Source);
                 using (cancellationToken.Register(() => opened.TrySetCanceled()))
                 {
                     Player.Source = _mediaSource;
                     await opened.Task;
                 }
+            }
+            catch
+            {
+                CloseSource();
+                throw;
             }
             finally
             {
@@ -85,6 +106,7 @@ namespace uYouWin.Services.Playback
         {
             ThrowIfDisposed();
             Player.Play();
+            _isPlaybackRequested = true;
         }
 
         public void Pause()
@@ -92,6 +114,7 @@ namespace uYouWin.Services.Playback
             ThrowIfDisposed();
 
             Player.Pause();
+            _isPlaybackRequested = false;
         }
 
         public void Stop()
@@ -99,15 +122,7 @@ namespace uYouWin.Services.Playback
             ThrowIfDisposed();
 
             Player.Pause();
-
-            try
-            {
-                Player.PlaybackSession.Position =
-                    TimeSpan.Zero;
-            }
-            catch
-            {
-            }
+            CloseSource();
         }
 
         public void Seek(
@@ -115,11 +130,49 @@ namespace uYouWin.Services.Playback
         {
             ThrowIfDisposed();
 
-            if (position < 0)
-                position = 0;
+            if (double.IsNaN(position) || double.IsInfinity(position) || Player.Source == null)
+                return;
+            position = Math.Max(0, Math.Min(Duration, position));
+            lock (_seekLock)
+            {
+                if (_isSeeking)
+                {
+                    // Keep only the latest intent while Media Foundation finishes the current seek.
+                    _queuedSeek = position;
+                    return;
+                }
+                BeginSeek(position);
+            }
+        }
 
-            Player.PlaybackSession.Position =
-                TimeSpan.FromSeconds(position);
+        private void BeginSeek(double position)
+        {
+            if (Math.Abs(Position - position) < 0.05)
+                return;
+            _seekTarget = position;
+            _isSeeking = true;
+            try { Player.PlaybackSession.Position = TimeSpan.FromSeconds(position); }
+            catch { _isSeeking = false; _queuedSeek = null; throw; }
+        }
+
+        private void PlaybackSession_SeekCompleted(MediaPlaybackSession sender, object args)
+        {
+            lock (_seekLock)
+            {
+                if (!_isSeeking)
+                    return;
+                _isSeeking = false;
+                if (_disposed || !_queuedSeek.HasValue)
+                    return;
+                double target = _queuedSeek.Value;
+                _queuedSeek = null;
+                BeginSeek(target);
+            }
+        }
+
+        private void Player_MediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
+        {
+            lock (_seekLock) { _isSeeking = false; _queuedSeek = null; }
         }
 
         public double Position
@@ -183,6 +236,13 @@ namespace uYouWin.Services.Playback
 
         private void CloseSource()
         {
+            _isPlaybackRequested = false;
+            lock (_seekLock)
+            {
+                _isSeeking = false;
+                _queuedSeek = null;
+                Player.Source = null;
+            }
             if (_mediaSource != null)
             {
                 try
@@ -216,6 +276,9 @@ namespace uYouWin.Services.Playback
                 return;
 
             _disposed = true;
+
+            Player.PlaybackSession.SeekCompleted -= PlaybackSession_SeekCompleted;
+            Player.MediaFailed -= Player_MediaFailed;
 
             CloseSource();
 

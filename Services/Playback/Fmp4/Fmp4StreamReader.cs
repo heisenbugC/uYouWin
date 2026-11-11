@@ -21,9 +21,10 @@ namespace uYouWin.Services.Playback.Fmp4
             new List<Fmp4Sample>();
 
         private bool _initialized;
-        private bool _disposed;
+        private volatile bool _disposed;
 
         private int _currentSampleIndex;
+        private bool _discontinuous = true;
 
         private TimeSpan _timelineOrigin =
             TimeSpan.Zero;
@@ -38,22 +39,27 @@ namespace uYouWin.Services.Playback.Fmp4
          *
          * Only a small initial window of fragments is scanned
          * synchronously during InitializeAsync so playback can start
-         * quickly. The remaining fragments are scanned in the
-         * background on _backgroundScanTask while the reader is
-         * already producing samples for playback.
+         * quickly. The background task then scans only far enough
+         * ahead of reads and seeks, waiting without network work
+         * once that demand is covered. Existing samples stay indexed
+         * so backward seeking remains available.
          */
         private const double InitialScanWindowSeconds = 8.0;
+        private const double ScanAheadSeconds = 30.0;
+        private double _scanDemandSeconds = ScanAheadSeconds;
+        private TaskCompletionSource<bool> _scanDemandSignal =
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private readonly object _scanLock =
             new object();
 
         private TaskCompletionSource<bool>
             _scanProgressSignal =
-                new TaskCompletionSource<bool>();
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private Task _backgroundScanTask;
 
-        private bool _scanComplete;
+        private volatile bool _scanComplete;
 
         private Exception _backgroundScanError;
 
@@ -127,9 +133,10 @@ namespace uYouWin.Services.Playback.Fmp4
 
             if (!_scanComplete)
             {
+                CancellationToken scanToken = _cts.Token;
                 _backgroundScanTask =
                     Task.Run(
-                        () => BackgroundScanAsync(_cts.Token));
+                        () => BackgroundScanAsync(scanToken));
             }
         }
 
@@ -138,19 +145,40 @@ namespace uYouWin.Services.Playback.Fmp4
         {
             try
             {
-                await ScanFragmentsUntilAsync(
-                    double.MaxValue,
-                    cancellationToken);
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    TaskCompletionSource<bool> demandSignal;
+                    double remaining;
+                    lock (_scanLock)
+                    {
+                        if (_scanComplete)
+                            return;
+                        double indexed = _samples.Count == 0 ? 0 :
+                            _samples[_samples.Count - 1].Timestamp.TotalSeconds;
+                        remaining = _scanDemandSeconds - indexed;
+                        demandSignal = _scanDemandSignal;
+                    }
+                    if (remaining > 0)
+                    {
+                        await ScanFragmentsUntilAsync(remaining, cancellationToken);
+                    }
+                    else
+                    {
+                        // Paused/idle playback does not index the entire remaining video.
+                        using (cancellationToken.Register(() => demandSignal.TrySetCanceled()))
+                            await demandSignal.Task;
+                    }
+                }
             }
             catch (OperationCanceledException)
             {
             }
             catch (Exception ex)
             {
-                _backgroundScanError = ex;
-
                 lock (_scanLock)
                 {
+                    _backgroundScanError = ex;
                     _scanComplete = true;
 
                     _scanProgressSignal.TrySetResult(true);
@@ -164,6 +192,19 @@ namespace uYouWin.Services.Playback.Fmp4
             _timelineOrigin = origin;
         }
 
+        private void RequestScanThrough(double rawTimestampSeconds)
+        {
+            lock (_scanLock)
+            {
+                if (_disposed || rawTimestampSeconds <= _scanDemandSeconds)
+                    return;
+                _scanDemandSeconds = rawTimestampSeconds;
+                var previous = _scanDemandSignal;
+                _scanDemandSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                previous.TrySetResult(true);
+            }
+        }
+
         public TimeSpan GetNormalizedTimestamp(
             Fmp4Sample sample)
         {
@@ -175,28 +216,40 @@ namespace uYouWin.Services.Playback.Fmp4
             TimeSpan target,
             CancellationToken cancellationToken)
         {
-            if (_samples.Count == 0)
-                throw new InvalidOperationException(
-                    "Reader is not initialized.");
-
-            /*
-             * Ensure fragments up to (and a bit beyond) the seek target
-             * have been scanned before searching the sample index,
-             * since the background scan may not have reached that far
-             * yet when seeking forward.
-             */
-            while (!_scanComplete &&
-                   _samples[_samples.Count - 1].Timestamp < target)
+            ThrowIfDisposed();
+            RequestScanThrough(target.TotalSeconds + _timelineOrigin.TotalSeconds + ScanAheadSeconds);
+            await _sampleSemaphore.WaitAsync(cancellationToken);
+            try
             {
-                await WaitForSamplesAsync(
-                    _samples.Count + 1,
-                    cancellationToken);
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ThrowIfDisposed();
+                    int count;
+                    lock (_scanLock)
+                    {
+                        count = _samples.Count;
+                        if (count == 0)
+                            throw new InvalidOperationException("Reader is not initialized.");
+                        if (_scanComplete || GetNormalizedTimestamp(_samples[count - 1]) >= target)
+                        {
+                            if (_backgroundScanError != null)
+                                throw new InvalidDataException("Background fMP4 fragment scan failed.", _backgroundScanError);
+                            var result = PrepareSeek(target);
+                            _discontinuous = true;
+                            return result;
+                        }
+                    }
+                    await WaitForSamplesAsync(count + 1, cancellationToken);
+                }
             }
-
-            return PrepareSeek(target);
+            finally
+            {
+                _sampleSemaphore.Release();
+            }
         }
 
-        public Fmp4SeekResult PrepareSeek(
+        private Fmp4SeekResult PrepareSeek(
             TimeSpan target)
         {
             if (_samples.Count == 0)
@@ -283,36 +336,43 @@ namespace uYouWin.Services.Playback.Fmp4
 
             try
             {
-                if (_currentSampleIndex >= _samples.Count)
+                Fmp4Sample sample;
+                while (true)
                 {
-                    if (_scanComplete)
-                        return null;
-
-                    await WaitForSamplesAsync(
-                        _currentSampleIndex + 1,
-                        cancellationToken);
-
-                    if (_currentSampleIndex >= _samples.Count)
-                        return null;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ThrowIfDisposed();
+                    lock (_scanLock)
+                    {
+                        if (_currentSampleIndex < _samples.Count)
+                        {
+                            sample = _samples[_currentSampleIndex];
+                            break;
+                        }
+                        if (_backgroundScanError != null)
+                            throw new InvalidDataException("Background fMP4 fragment scan failed.", _backgroundScanError);
+                        if (_scanComplete)
+                            return null;
+                    }
+                    await WaitForSamplesAsync(_currentSampleIndex + 1, cancellationToken);
                 }
 
-                Fmp4Sample sample =
-                    _samples[_currentSampleIndex];
-
-                _currentSampleIndex++;
-
+                RequestScanThrough(sample.Timestamp.TotalSeconds + ScanAheadSeconds);
                 byte[] data =
                     await _http.ReadAsync(
                         sample.Offset,
                         sample.Size,
                         cancellationToken);
 
-                if (_isVideo)
+                if (_isVideo && string.Equals(TrackInfo.VideoCodec, "h264", StringComparison.Ordinal))
                 {
                     data =
                         ConvertAvcSampleToAnnexB(
                             data);
                 }
+
+                _currentSampleIndex++;
+                bool discontinuous = _discontinuous;
+                _discontinuous = false;
 
                 return new Fmp4DecodedSample
                 {
@@ -325,6 +385,7 @@ namespace uYouWin.Services.Playback.Fmp4
                     Duration =
                         sample.Duration,
 
+                    Discontinuous = discontinuous,
                     IsKeyFrame =
                         sample.IsKeyFrame
                 };
@@ -489,13 +550,13 @@ namespace uYouWin.Services.Playback.Fmp4
                             offset,
                             cancellationToken);
                 }
-                catch (InvalidDataException)
+                catch (InvalidDataException ex)
                 {
-                    break;
+                    throw new InvalidDataException("Invalid fragment header while indexing media.", ex);
                 }
 
                 if (header.Size <= 0)
-                    break;
+                    throw new InvalidDataException("Invalid fragment size while indexing media.");
 
                 if (header.Type == "moof")
                 {
@@ -575,7 +636,7 @@ namespace uYouWin.Services.Playback.Fmp4
                 var previous = _scanProgressSignal;
 
                 _scanProgressSignal =
-                    new TaskCompletionSource<bool>();
+                    new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
                 previous.TrySetResult(true);
             }
@@ -593,29 +654,26 @@ namespace uYouWin.Services.Playback.Fmp4
         {
             while (true)
             {
-                if (_backgroundScanError != null)
-                    throw new InvalidDataException(
-                        "Background fMP4 fragment scan failed.",
-                        _backgroundScanError);
-
-                if (_samples.Count >= minimumSampleCount)
-                    return;
-
-                if (_scanComplete)
-                    return;
-
                 Task signal;
 
                 lock (_scanLock)
                 {
+                    ThrowIfDisposed();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (_backgroundScanError != null)
+                        throw new InvalidDataException("Background fMP4 fragment scan failed.", _backgroundScanError);
+                    if (_samples.Count >= minimumSampleCount || _scanComplete)
+                        return;
+                    // Read the condition and its signal together to avoid losing a wakeup.
                     signal = _scanProgressSignal.Task;
                 }
 
-                await Task.WhenAny(
-                    signal,
-                    Task.Delay(
-                        Timeout.Infinite,
-                        cancellationToken));
+                var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using (cancellationToken.Register(() => canceled.TrySetCanceled()))
+                {
+                    Task completed = await Task.WhenAny(signal, canceled.Task);
+                    await completed;
+                }
 
                 cancellationToken.ThrowIfCancellationRequested();
             }
@@ -901,25 +959,17 @@ namespace uYouWin.Services.Playback.Fmp4
                     !_isVideo ||
                     ((flags & 0x00010000) == 0);
 
-                _samples.Add(
-                    new Fmp4Sample
+                lock (_scanLock)
+                {
+                    _samples.Add(new Fmp4Sample
                     {
                         Offset = runOffset,
                         Size = checked((int)size),
-
-                        Timestamp =
-                            Mp4BinaryReader.ToTimeSpan(
-                                pts,
-                                TrackInfo.TimeScale),
-
-                        Duration =
-                            Mp4BinaryReader.ToTimeSpan(
-                                duration,
-                                TrackInfo.TimeScale),
-
-                        IsKeyFrame =
-                            keyFrame
+                        Timestamp = Mp4BinaryReader.ToTimeSpan(pts, TrackInfo.TimeScale),
+                        Duration = Mp4BinaryReader.ToTimeSpan(duration, TrackInfo.TimeScale),
+                        IsKeyFrame = keyFrame
                     });
+                }
 
                 runOffset += size;
                 currentDecodeTime += duration;
@@ -1235,127 +1285,65 @@ namespace uYouWin.Services.Playback.Fmp4
                     GetNormalizedTimestamp(
                         _samples[i]);
 
-                if (timestamp > target)
-                    break;
-
-                if (_samples[i].IsKeyFrame)
+                // Non-keyframe PTS can be out of order; they cannot terminate this search.
+                if (_samples[i].IsKeyFrame && timestamp <= target)
                     lastKeyframe = i;
             }
 
             return lastKeyframe;
         }
 
-        private byte[] ConvertAvcSampleToAnnexB(
-            byte[] input)
+        private byte[] ConvertAvcSampleToAnnexB(byte[] input)
         {
-            if (TrackInfo.NaluLengthSize <= 0)
-                throw new InvalidDataException(
-                    "Invalid NALU length size.");
+            int lengthSize = TrackInfo.NaluLengthSize;
+            if (lengthSize != 1 && lengthSize != 2 && lengthSize != 4)
+                throw new InvalidDataException("Invalid NALU length size.");
 
-            var output =
-                new List<byte>(
-                    input.Length + 256);
-
-            /*
-             * SPS/PPS are required again when entering a new
-             * independently decodable H.264 segment.
-             */
-            bool prependParameterSets =
-                true;
-
-            if (prependParameterSets)
-            {
-                AppendStartCode(
-                    output);
-
-                output.AddRange(
-                    TrackInfo.Sps);
-
-                AppendStartCode(
-                    output);
-
-                output.AddRange(
-                    TrackInfo.Pps);
-            }
-
+            // Validate before allocating. Keep parameter sets on every sample as before.
+            int outputLength = checked(8 + TrackInfo.Sps.Length + TrackInfo.Pps.Length);
             int offset = 0;
-
             while (offset < input.Length)
             {
-                int naluLength;
-
-                if (TrackInfo.NaluLengthSize == 4)
-                {
-                    if (offset + 4 > input.Length)
-                        throw new InvalidDataException(
-                            "Invalid H.264 sample.");
-
-                    naluLength =
-                        checked((int)
-                            Mp4BinaryReader.UInt32(
-                                input,
-                                offset));
-
-                    offset += 4;
-                }
-                else if (TrackInfo.NaluLengthSize == 2)
-                {
-                    if (offset + 2 > input.Length)
-                        throw new InvalidDataException(
-                            "Invalid H.264 sample.");
-
-                    naluLength =
-                        Mp4BinaryReader.UInt16(
-                            input,
-                            offset);
-
-                    offset += 2;
-                }
-                else
-                {
-                    if (offset + 1 > input.Length)
-                        throw new InvalidDataException(
-                            "Invalid H.264 sample.");
-
-                    naluLength =
-                        input[offset];
-
-                    offset++;
-                }
-
-                if (naluLength < 0 ||
-                    offset + naluLength > input.Length)
-                {
-                    throw new InvalidDataException(
-                        "H.264 NALU extends beyond sample.");
-                }
-
-                AppendStartCode(
-                    output);
-
-                for (int i = 0;
-                     i < naluLength;
-                     i++)
-                {
-                    output.Add(
-                        input[offset + i]);
-                }
-
-                offset += naluLength;
+                int length = ReadNaluLength(input, ref offset, lengthSize);
+                outputLength = checked(outputLength + 4 + length);
+                offset += length;
             }
 
-            return output.ToArray();
+            var output = new byte[outputLength];
+            int destination = 0;
+            AppendAnnexBNalu(output, ref destination, TrackInfo.Sps, 0, TrackInfo.Sps.Length);
+            AppendAnnexBNalu(output, ref destination, TrackInfo.Pps, 0, TrackInfo.Pps.Length);
+            offset = 0;
+            while (offset < input.Length)
+            {
+                int length = ReadNaluLength(input, ref offset, lengthSize);
+                AppendAnnexBNalu(output, ref destination, input, offset, length);
+                offset += length;
+            }
+            return output;
         }
 
-        private static void AppendStartCode(
-            List<byte> output)
+        private static int ReadNaluLength(byte[] input, ref int offset, int lengthSize)
         {
-            output.Add(0x00);
-            output.Add(0x00);
-            output.Add(0x00);
-            output.Add(0x01);
+            if (input.Length - offset < lengthSize)
+                throw new InvalidDataException("Invalid H.264 sample.");
+            uint length = 0;
+            for (int i = 0; i < lengthSize; i++)
+                length = (length << 8) | input[offset++];
+            if (length > (uint)(input.Length - offset))
+                throw new InvalidDataException("H.264 NALU extends beyond sample.");
+            return (int)length;
         }
 
+        private static void AppendAnnexBNalu(byte[] output, ref int destination,
+            byte[] input, int offset, int length)
+        {
+            // Fresh arrays already contain the three leading zero bytes.
+            output[destination + 3] = 1;
+            destination += 4;
+            Buffer.BlockCopy(input, offset, output, destination, length);
+            destination += length;
+        }
         private static uint ReadUInt32(
             byte[] data,
             int offset)
@@ -1424,17 +1412,12 @@ namespace uYouWin.Services.Playback.Fmp4
 
             SignalScanProgress();
 
-            try
-            {
-                _backgroundScanTask?.Wait(
-                    TimeSpan.FromSeconds(2));
-            }
-            catch
-            {
-            }
-
-            _cts.Dispose();
-            _sampleSemaphore.Dispose();
+            // Navigation and Stop run on the UI thread; never block them on network scanning.
+            if (_backgroundScanTask == null)
+                _cts.Dispose();
+            else
+                _backgroundScanTask.ContinueWith(_ => _cts.Dispose(), TaskScheduler.Default);
+            // An outstanding sample/seek still releases this semaphore during cancellation.
             _http.Dispose();
         }
     }
@@ -1448,6 +1431,7 @@ namespace uYouWin.Services.Playback.Fmp4
         public TimeSpan Duration { get; set; }
 
         public bool IsKeyFrame { get; set; }
+        public bool Discontinuous { get; set; }
     }
 
     internal sealed class Mp4TopLevelBoxHeader

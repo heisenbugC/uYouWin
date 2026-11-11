@@ -1,4 +1,5 @@
-﻿using System;
+﻿using uYouWin.Services.Localization;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -25,12 +26,13 @@ namespace uYouWin
     public partial class MainWindow : Window
     {
         private readonly DispatcherTimer _playbackBarTimer;
+        private FrameworkElement _surfaceTarget;
+        private DispatcherOperation _surfaceAlignOperation;
 
         private WindowState _preFullScreenWindowState;
         private WindowStyle _preFullScreenWindowStyle;
         private ResizeMode _preFullScreenResizeMode;
         private bool _isFullScreen;
-        private bool _isDraggingPlaybackScrubBar;
 
         private static readonly BitmapImage BottomPlayIconImage =
             new BitmapImage(new Uri("pack://application:,,,/Assets/icons/play.png"));
@@ -45,10 +47,19 @@ namespace uYouWin
         public MainWindow()
         {
             InitializeComponent();
+            Loaded += (sender, args) =>
+            {
+                if (NavigationView.SettingsItem is ContentControl settings)
+                    LocalizationService.Instance.SetText(settings, ContentControl.ContentProperty, "Settings");
+            };
             MediaScrubber.Attach(PlaybackScrubBar);
             ContentFrame.Navigate(new HomePage());
 
             Instance = this;
+            PlaybackSurface.BindPlayer(App.PlaybackService?.MediaPlayer?.Player);
+            LocationChanged += SurfaceLayoutChanged;
+            StateChanged += SurfaceLayoutChanged;
+            Closed += MainWindow_Closed;
 
             _playbackBarTimer = new DispatcherTimer
             {
@@ -56,6 +67,67 @@ namespace uYouWin
             };
             _playbackBarTimer.Tick += PlaybackBarTimer_Tick;
             _playbackBarTimer.Start();
+        }
+
+        internal void ShowVideoSurface(FrameworkElement viewport)
+        {
+            if (!ReferenceEquals(_surfaceTarget, viewport))
+            {
+                if (_surfaceTarget != null) _surfaceTarget.LayoutUpdated -= SurfaceLayoutChanged;
+                _surfaceTarget = viewport;
+                if (_surfaceTarget != null) _surfaceTarget.LayoutUpdated += SurfaceLayoutChanged;
+            }
+            QueueSurfaceAlignment();
+        }
+
+        internal void HideVideoSurface(FrameworkElement viewport)
+        {
+            if (!ReferenceEquals(_surfaceTarget, viewport)) return;
+            _surfaceTarget.LayoutUpdated -= SurfaceLayoutChanged;
+            _surfaceTarget = null;
+            _surfaceAlignOperation?.Abort();
+            _surfaceAlignOperation = null;
+            PlaybackSurfaceViewport.Visibility = Visibility.Hidden;
+        }
+
+        private void SurfaceLayoutChanged(object sender, EventArgs e) => QueueSurfaceAlignment();
+
+        private void QueueSurfaceAlignment()
+        {
+            if (_surfaceAlignOperation == null || _surfaceAlignOperation.Status != DispatcherOperationStatus.Pending)
+                _surfaceAlignOperation = Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(AlignVideoSurface));
+        }
+
+        private void AlignVideoSurface()
+        {
+            _surfaceAlignOperation = null;
+            var target = _surfaceTarget;
+            if (target == null || !target.IsVisible || WindowState == WindowState.Minimized ||
+                target.ActualWidth <= 0 || target.ActualHeight <= 0 ||
+                double.IsInfinity(target.ActualWidth) || double.IsInfinity(target.ActualHeight) ||
+                double.IsNaN(target.ActualWidth) || double.IsNaN(target.ActualHeight))
+            {
+                PlaybackSurfaceViewport.Visibility = Visibility.Hidden;
+                return;
+            }
+            Point origin;
+            try { origin = target.TransformToVisual(PlaybackSurfaceLayer).Transform(new Point()); }
+            catch (InvalidOperationException) { PlaybackSurfaceViewport.Visibility = Visibility.Hidden; return; }
+            if (Canvas.GetLeft(PlaybackSurfaceViewport) != origin.X) Canvas.SetLeft(PlaybackSurfaceViewport, origin.X);
+            if (Canvas.GetTop(PlaybackSurfaceViewport) != origin.Y) Canvas.SetTop(PlaybackSurfaceViewport, origin.Y);
+            if (PlaybackSurfaceViewport.Width != target.ActualWidth) PlaybackSurfaceViewport.Width = target.ActualWidth;
+            if (PlaybackSurfaceViewport.Height != target.ActualHeight) PlaybackSurfaceViewport.Height = target.ActualHeight;
+            PlaybackSurfaceViewport.Visibility = Visibility.Visible;
+        }
+
+        private void MainWindow_Closed(object sender, EventArgs e)
+        {
+            if (_surfaceTarget != null) _surfaceTarget.LayoutUpdated -= SurfaceLayoutChanged;
+            _surfaceTarget = null;
+            _surfaceAlignOperation?.Abort();
+            _playbackBarTimer.Stop();
+            PlaybackSurface.Shutdown();
+            Instance = null;
         }
 
         public bool IsFullScreen => _isFullScreen;
@@ -87,7 +159,7 @@ namespace uYouWin
             else
             {
                 NavigationRow.Height = new GridLength(1, GridUnitType.Star);
-                PlaybackBarRow.Height = new GridLength(88);
+                PlaybackBarRow.Height = new GridLength(96);
                 NavigationView.Visibility = Visibility.Visible;
                 NavigationView.IsPaneVisible = true;
                 NavigationView.IsBackButtonVisible = NavigationViewBackButtonVisible.Visible;
@@ -119,8 +191,8 @@ namespace uYouWin
 
             if (video == null)
             {
-                NowPlayingTitleTextBlock.Text = "Nothing Playing";
-                NowPlayingSubtitleTextBlock.Text = "Select a video to start playback";
+                LocalizationService.Instance.SetText(NowPlayingTitleTextBlock, TextBlock.TextProperty, "Nothing Playing");
+                LocalizationService.Instance.SetText(NowPlayingSubtitleTextBlock, TextBlock.TextProperty, "Select a video to start playback");
                 PlaybackScrubBar.Value = 0;
                 BottomPlayPauseIcon.Glyph = "\uE768";
                 BottomVideoInfoTextBlock.Text = string.Empty;
@@ -128,12 +200,12 @@ namespace uYouWin
             }
 
             NowPlayingTitleTextBlock.Text = video.Title;
-            NowPlayingSubtitleTextBlock.Text = video.ChannelTitle;
+            if (state?.IsSeeking == true)
+                LocalizationService.Instance.SetText(NowPlayingSubtitleTextBlock, TextBlock.TextProperty, "Seeking…");
+            else NowPlayingSubtitleTextBlock.Text = video.ChannelTitle;
 
-            BottomVideoInfoTextBlock.Text =
-                video.Title + "\n" +
-                video.ChannelTitle + "\n" +
-                "Published: " + video.PublishedAt.ToShortDateString();
+            LocalizationService.Instance.SetText(BottomVideoInfoTextBlock, TextBlock.TextProperty,
+                "{0}\n{1}\nPublished: {2}", video.Title, video.ChannelTitle, video.PublishedAt.ToShortDateString());
 
             if (player != null)
             {
@@ -142,7 +214,7 @@ namespace uYouWin
                 if (!PlaybackScrubBar.IsMouseCaptureWithin)
                 {
                     PlaybackScrubBar.Maximum = duration > 0 ? duration : 100;
-                    PlaybackScrubBar.Value = player.Position;
+                    PlaybackScrubBar.Value = state?.Position ?? player.Position;
                 }
 
                 BottomPlayPauseIcon.Glyph = player.IsPlaying ? "\uE769" : "\uE768";
@@ -164,23 +236,6 @@ namespace uYouWin
                 BottomPlaylistListBox.SelectedIndex =
                     playbackViewModel.PlaylistIndex;
             }
-        }
-
-        private void PlaybackScrubBar_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            _isDraggingPlaybackScrubBar = true;
-        }
-
-        private void PlaybackScrubBar_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e)
-        {
-            _isDraggingPlaybackScrubBar = true;
-        }
-
-        private void PlaybackScrubBar_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
-        {
-            _isDraggingPlaybackScrubBar = false;
-
-            App.PlaybackViewModel?.Seek(PlaybackScrubBar.Value);
         }
 
         private void NowPlayingButton_Click(object sender, RoutedEventArgs e)
@@ -283,9 +338,11 @@ namespace uYouWin
         private void BottomMoreButton_Click(object sender, RoutedEventArgs e)
         {
             var menu = new System.Windows.Controls.ContextMenu();
-            var subtitles = new System.Windows.Controls.MenuItem { Header = "Subtitles" };
-            var off = new System.Windows.Controls.MenuItem { Header = "Off", IsCheckable = true,
+            var subtitles = new System.Windows.Controls.MenuItem { };
+            LocalizationService.Instance.SetText(subtitles, HeaderedItemsControl.HeaderProperty, "Subtitles");
+            var off = new System.Windows.Controls.MenuItem { IsCheckable = true,
                 IsChecked = Services.Playback.SubtitleCueLoader.ActiveLanguage == null };
+            LocalizationService.Instance.SetText(off, HeaderedItemsControl.HeaderProperty, "Off");
             off.Click += (s, args) => Services.Playback.SubtitleCueLoader.Clear();
             subtitles.Items.Add(off);
             var resource = App.PlaybackService?.CurrentResource;
@@ -298,7 +355,8 @@ namespace uYouWin
                     subtitles.Items.Add(item);
                 }
             menu.Items.Add(subtitles);
-            var audio = new System.Windows.Controls.MenuItem { Header = "Audio track", IsEnabled = resource != null };
+            var audio = new System.Windows.Controls.MenuItem { IsEnabled = resource != null };
+            LocalizationService.Instance.SetText(audio, HeaderedItemsControl.HeaderProperty, "Audio track");
             foreach (string language in resource?.AudioTrackLabels ?? new List<string>())
             {
                 var item = new System.Windows.Controls.MenuItem { Header = language, IsCheckable = true,
@@ -307,9 +365,10 @@ namespace uYouWin
                 audio.Items.Add(item);
             }
             menu.Items.Add(audio);
-            var info = new System.Windows.Controls.MenuItem { Header = "Video info" };
-            info.Click += (s, args) => MessageBox.Show(BottomVideoInfoTextBlock.Text +
-                "\n" + resource?.Width + " × " + resource?.Height + "\nAudio: " + resource?.AudioBitrateKbps.ToString("0") + " kbps", "Video info");
+            var info = new System.Windows.Controls.MenuItem { };
+            LocalizationService.Instance.SetText(info, HeaderedItemsControl.HeaderProperty, "Video info");
+            info.Click += (s, args) => MessageBox.Show(LocalizationService.Instance.Format("{0}\n{1} × {2}\nAudio: {3} kbps",
+                BottomVideoInfoTextBlock.Text, resource?.Width, resource?.Height, resource?.AudioBitrateKbps.ToString("0")), LocalizationService.Instance.Translate("Video info"));
             menu.Items.Add(info);
             BottomMoreButton.ContextMenu = menu;
             menu.PlacementTarget = BottomMoreButton;

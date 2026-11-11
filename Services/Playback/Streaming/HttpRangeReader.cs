@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Net;
+using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Threading;
@@ -65,12 +66,19 @@ namespace uYouWin.Services.Playback.Streaming
                 "*/*");
         }
 
+        internal HttpRangeReader(string url, HttpClient httpClient)
+        {
+            _uri = new Uri(url, UriKind.Absolute);
+            _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        }
+
         public async Task<byte[]> ReadAsync(
             long position,
             int count,
             CancellationToken cancellationToken)
         {
             ThrowIfDisposed();
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (position < 0)
                 throw new ArgumentOutOfRangeException(
@@ -155,11 +163,14 @@ namespace uYouWin.Services.Playback.Streaming
                 throw new OverflowException(
                     "HTTP range exceeded Int64.");
 
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             using (var request =
                    new HttpRequestMessage(
                        HttpMethod.Get,
                        _uri))
             {
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                cancellationToken = timeout.Token;
                 request.Headers.Range =
                     new RangeHeaderValue(
                         position,
@@ -174,6 +185,11 @@ namespace uYouWin.Services.Playback.Streaming
                     if (response.StatusCode ==
                         HttpStatusCode.PartialContent)
                     {
+                        var range = response.Content.Headers.ContentRange;
+                        if (range == null || !range.HasRange || range.Unit != "bytes" ||
+                            range.From != position || range.To > end)
+                            throw new InvalidOperationException("HTTP server returned an unexpected byte range.");
+
                         if (response.Content.Headers.ContentRange != null &&
                             response.Content.Headers.ContentRange.Length.HasValue)
                         {
@@ -182,7 +198,10 @@ namespace uYouWin.Services.Playback.Streaming
                         }
 
                         byte[] data =
-                            await response.Content.ReadAsByteArrayAsync();
+                            await ReadBoundedBodyAsync(response.Content, count, cancellationToken);
+
+                        if (data.LongLength != range.To.Value - range.From.Value + 1)
+                            throw new InvalidOperationException("HTTP body does not match its declared byte range.");
 
                         if (data.Length < count &&
                             !(Length.HasValue &&
@@ -198,9 +217,6 @@ namespace uYouWin.Services.Playback.Streaming
                     if (response.StatusCode ==
                         HttpStatusCode.OK)
                     {
-                        byte[] data =
-                            await response.Content.ReadAsByteArrayAsync();
-
                         /*
                          * If Range was ignored, accepting a huge complete
                          * response would defeat streaming.
@@ -210,6 +226,8 @@ namespace uYouWin.Services.Playback.Streaming
                             throw new InvalidOperationException(
                                 "The media server ignored the HTTP Range request.");
                         }
+
+                        byte[] data = await ReadBoundedBodyAsync(response.Content, count, cancellationToken);
 
                         if (data.Length > count)
                         {
@@ -228,6 +246,38 @@ namespace uYouWin.Services.Playback.Streaming
                         (int)response.StatusCode +
                         " " +
                         response.ReasonPhrase);
+                }
+            }
+        }
+
+        private static async Task<byte[]> ReadBoundedBodyAsync(HttpContent content, int count, CancellationToken token)
+        {
+            if (content.Headers.ContentLength > count)
+                throw new InvalidOperationException("The media server returned more bytes than requested.");
+
+            using (var stream = await content.ReadAsStreamAsync())
+            using (var registration = token.Register(() => stream.Dispose()))
+            using (var result = new MemoryStream())
+            {
+                byte[] buffer = new byte[Math.Min(count, 8192)];
+                try
+                {
+                    while (true)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        int remaining = count - checked((int)result.Length);
+                        int read = await stream.ReadAsync(buffer, 0, Math.Min(buffer.Length, remaining > 0 ? remaining : 1), token);
+                        if (read == 0)
+                            return result.ToArray();
+                        if (read > remaining)
+                            throw new InvalidOperationException("The media server returned more bytes than requested.");
+                        result.Write(buffer, 0, read);
+                    }
+                }
+                catch (Exception) when (token.IsCancellationRequested)
+                {
+                    token.ThrowIfCancellationRequested();
+                    throw;
                 }
             }
         }

@@ -1,4 +1,8 @@
-param([string]$MsiPath = "$PSScriptRoot\..\..\uYouWinInstaller\bin\Release\uYouWin Installer.msi")
+param(
+    [string]$MsiPath = "$PSScriptRoot\..\..\uYouWinInstaller\bin\x64\Release\uYouWin Installer.msi",
+    [string]$ReleaseDirectory = "$PSScriptRoot\..\bin\x64\Release",
+    [string]$PayloadDirectory = "$PSScriptRoot\..\..\uYouWinInstaller\obj\x64\Release\Payload"
+)
 $ErrorActionPreference = 'Stop'
 function Assert($ok, [string]$message) { if (!$ok) { throw "FAIL: $message" }; "PASS: $message" }
 $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -41,14 +45,15 @@ try {
     Assert (@($files.Keys | Where-Object { $_ -match '^(Data|Cache|Assets)\\' }).Count -eq 0) 'No developer data, cache or old dependency layout is packaged'
     Assert (@($files.Keys | Where-Object { $_ -match '\.(pdb|pfx|ttf)$' }).Count -eq 0) 'No debug symbols, signing keys or system fonts are shipped'
     Assert ($files.ContainsKey('en-GB\ModernWpf.resources.dll')) 'Localization subdirectories are preserved'
-    $release = (Resolve-Path "$PSScriptRoot\..\bin\Release").Path
+    Assert ($files.ContainsKey('Resources\ModernWpf.InfoBar.LICENSE.txt')) 'ModernWpf InfoBar license is packaged'
+    $release = (Resolve-Path $ReleaseDirectory).Path
     $native = Get-ChildItem (Join-Path $release '_internal') -Recurse -File
     foreach ($file in $native) {
         $relative = $file.FullName.Substring($release.Length + 1)
         if (!$files.ContainsKey($relative) -or $files[$relative] -ne $file.Length) { throw "Missing or mismatched yt-dlp runtime: $relative" }
     }
     Assert ($native.Count -gt 0) "All $($native.Count) yt-dlp runtime files retain their structure"
-    $payload = (Resolve-Path "$PSScriptRoot\..\..\uYouWinInstaller\obj\Release\Payload").Path
+    $payload = (Resolve-Path $PayloadDirectory).Path
     $staged = @(Get-ChildItem $payload -Recurse -File)
     Assert ($files.Count -eq $staged.Count) 'MSI file count matches the staged Release payload'
     foreach ($file in $staged) {

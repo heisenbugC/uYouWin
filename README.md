@@ -1,55 +1,68 @@
-# uYouWin  
-A more Windows-native alternative of Freetube.  
-  
-* Dependencies:
+# uYouWin
 
-  * .net Framework 4.8
-  * Segoe MDL2 Assets Font
-  * Windows 10 1903 or later (x64 for the installer)
-  * Visual C++ x64 runtime (included by the bootstrapper)
+uYouWin is a Windows desktop client for browsing and watching YouTube. It takes inspiration from FreeTube and uses native Windows playback and navigation, with a tab hierarchy that keeps the main sections and channel views clear.
 
-## User storage
+Browse Home feeds and search, or make **My Subscriptions** your home feed to see uploads from channels in your local library. Open a channel to browse its uploads, filter videos and Shorts, view public playlists, or read public posts. Keep local playlists and watch history, sort your library, and import subscriptions, watch history, playlists, or search history from YouTube Takeout CSV files.
 
-Settings, playlists, subscriptions and history are stored in `%LOCALAPPDATA%\uYouWin\Data`.
-The application creates this folder for the current user; the installer does not seed it with files.
-Existing user data is retained across upgrades and is never expired as cache.
-Old executable-adjacent `Data` files are left untouched. To retain them, close the app and
-copy the desired library/settings JSON files into the new folder without overwriting newer data.
+The player supports fullscreen, background playback while navigating, subtitles when available, seeking, and per-video quality selection. The interface is available in English, 简体中文, and 繁體中文.
 
-Disposable metadata is stored in `%LOCALAPPDATA%\uYouWin\Cache`. The existing Newtonsoft.Json
-format is used, with one hashed file per entry and streamed, on-demand reads rather than an
-in-memory index or whole-cache deserialization. Entries expire 30 days after being written;
-reads do not renew them. Expired entries are rejected on access, with background cleanup at
-startup and periodically during use. The cache includes opened-video metadata and successful
-API responses for searches, recommendations, channels, comments and playlist pages. API
-responses are isolated by provider and credentials; keys and API credentials are not stored
-as plaintext filenames. Connection tests bypass the cache. Video/audio bytes and expiring
-signed playback URLs are not cached. Deleting `Cache` is safe; do not delete `Data` to clear it.
+## Getting started
 
-## Release and installer builds
+uYouWin requires Windows 10 version 1903 or later, x64, .NET Framework 4.8, the Segoe MDL2 Assets font, and the Visual C++ x64 runtime. The bootstrapper can install the Visual C++ runtime and download .NET Framework 4.8 if needed.
 
-Use VS2022 MSBuild with the .NET Framework 4.8 development tools, WiX 3.x and the VS2022 C++
-redistributable build tools. This workspace's VS18 command-line installation does not load
-the legacy NuGet package-resolution target correctly.
+Remote search and YouTube catalog features use YouTube Data API v3. In **Settings**, provide an API key and enable the API; the connection test can check the configured endpoint and key. Settings also lets you point the app at a compatible third-party Data API. API access may be subject to the provider's quota and availability. You can import library data from Takeout CSV files without setting up catalog access first.
 
-Build the app using `MSBuild uYouWin.csproj /restore /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64`.
-`Directory.Build.props` and `Directory.Build.targets` configure Release/native dependencies
-without changing the original application project configuration blocks. `yt-dlp.exe` and
-`deno.exe` are copied beside `uYouWin.exe`; the complete `_internal` directory stays beside them.
+Posts are read from YouTube's public website and are best effort; website changes can interrupt loading, and the app offers browser links as a fallback. Playback depends on formats exposed for each video and the decoders available on Windows, so requested quality may not be available on every system or stream.
 
-Build `..\uYouWinInstaller\uYouWinInstaller.wixproj` or
-`..\uYouWinBootStraper\uYouWinBootStraper.wixproj` with `/p:Configuration=Release /p:Platform=x86`.
-The MSI itself targets x64; x86 is the existing WiX project/launcher configuration.
-The imported `Installer` targets always build the app as Release x64 before staging and
-harvesting its runtime files. The bootstrapper also builds the Release MSI and UI, embeds
-the VC++ x64 redistributable, and supports downloading .NET 4.8 when required. Set
-`VCRedistSource` if the redistributable is not in VS2022's default C++ redist folder.
-The generated installer is `..\uYouWinBootStraper\bin\Release\uYouWin Installer.exe`.
-Use it rather than the standalone MSI on machines without the VC++ runtime.
-Reload the two WiX projects in Visual Studio after adding these imports; an already-open
-solution can retain the old project configuration even when command-line builds succeed.
-Build and MSI-payload checks do not replace a clean-machine installation smoke test.
+## What you can do
 
-No `Data`, `Cache`, debug symbols, signing keys or system fonts are harvested.
-`Tests\Run-DiskCacheRegression.ps1` verifies cache behavior without live API calls;
-`Tests\Test-InstallerPayload.ps1` inspects the generated MSI without installing it.
+- Browse popular categories and search results, with refresh and incremental loading.
+- See uploads from saved channels on My Subscriptions; channel loading is paged and may not include every upload at once.
+- Explore channel uploads, public playlists, and posts. Copy creator playlists into your editable local library as snapshots; later creator changes do not sync into those copies.
+- Create and sort local playlists, view watch history, and import library records from Google Takeout CSV exports.
+- Play videos in a native Windows surface, continue playback while navigating, seek, use fullscreen, choose subtitles, and select available video and audio quality.
+- Use the English, Simplified Chinese, or Traditional Chinese interface.
+
+## User data and cache
+
+Settings, subscriptions, playlists, playback preferences, and history are stored in `%LOCALAPPDATA%\uYouWin\Data`. This is your library; back it up before reinstalling Windows or removing app data. The app keeps it across upgrades.
+
+Disposable metadata is stored in `%LOCALAPPDATA%\uYouWin\Cache`. Cache entries expire after 30 days. You can delete the `Cache` folder to clear cached metadata; keep `Data` to preserve your library. Video and audio bytes and signed playback URLs are not cached.
+
+## Build from source
+
+The app targets .NET Framework 4.8 and can be built with Visual Studio 2022/MSBuild and the .NET Framework 4.8 developer tools. The full solution build expects this layout:
+
+```text
+parent-folder/
+  uYouWin/                 # this repository
+```
+
+Build the application project alone from a Visual Studio Developer PowerShell:
+
+```powershell
+msbuild .\uYouWin.csproj /restore /p:Configuration=Release /p:Platform=x64
+```
+
+The application output is `bin\Release\uYouWin.exe` for this project build. To build the solution graph, including installer projects, use:
+
+```powershell
+msbuild .\uYouWin.sln /restore /p:Configuration=Debug /p:Platform=x64
+msbuild .\uYouWin.sln /restore /p:Configuration=Release /p:Platform=x64
+```
+
+The solution's Release app output is `bin\x64\Release`
+
+## Run regression checks
+
+Regression scripts are in `Tests`. For UI presentation checks, use Windows PowerShell 5.1 in STA mode. Binary-based scripts should point at the assembly you just built; for example:
+
+```powershell
+powershell.exe -STA -File .\Tests\Run-PresentationRegression.ps1 -AssemblyPath .\bin\x64\Release\uYouWin.exe
+```
+
+Other scripts cover API paging, library features, cache behavior, playback readers and view models, viewport layout, and background playback. Some use local fixtures or mocks; live playback and clean-machine installer behavior still require manual checks. See each script's parameters and comments for its scope and prerequisites.
+
+## Project history and license
+
+See [CHANGELOG.md](CHANGELOG.md) for a dated summary and the full development log. uYouWin is distributed under the GNU General Public License, version 3; see [LICENSE.txt](LICENSE.txt) for the license text.

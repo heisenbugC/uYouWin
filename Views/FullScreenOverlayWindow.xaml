@@ -1,6 +1,7 @@
-﻿<Window x:Class="uYouWin.Views.FullScreenOverlayWindow"
+<Window x:Class="uYouWin.Views.FullScreenOverlayWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:loc="clr-namespace:uYouWin.Services.Localization"
         xmlns:local="clr-namespace:uYouWin.Views"
         xmlns:ui="http://schemas.modernwpf.com/2019"
         WindowStyle="None"
@@ -12,6 +13,9 @@
         Topmost="False"
         Title="VideoChromeOverlay">
 
+    <Window.Resources>
+        <local:BoundedImageConverter x:Key="BoundedImageConverter" />
+    </Window.Resources>
     <Window.Template>
         <ControlTemplate TargetType="Window">
             <AdornerDecorator>
@@ -43,8 +47,8 @@
             <StackPanel>
                 <ui:ProgressRing x:Name="LoadingRing" Width="48" Height="48"
                                  Foreground="White" IsActive="False"
-                                 AutomationProperties.Name="Loading video" />
-                <TextBlock Text="Loading video…" Foreground="White" Margin="0,12,0,0" TextAlignment="Center" />
+                                 AutomationProperties.Name="{loc:Loc Source='Loading video'}" />
+                <TextBlock x:Name="LoadingText" Text="{loc:Loc Source='Loading video…'}" Foreground="White" Margin="0,12,0,0" TextAlignment="Center" />
             </StackPanel>
         </Border>
 
@@ -82,7 +86,7 @@
                 </Grid.RowDefinitions>
 
                 <TextBlock
-                    Text="Playlist"
+                    Text="{loc:Loc Source='Playlist'}"
                     Foreground="White"
                     FontSize="16"
                     Margin="0,0,0,8" />
@@ -93,13 +97,23 @@
                     Background="Transparent"
                     Foreground="White"
                     BorderThickness="0"
+                    HorizontalContentAlignment="Stretch"
+                    VirtualizingPanel.IsVirtualizing="True"
+                    VirtualizingPanel.VirtualizationMode="Recycling"
+                    ScrollViewer.CanContentScroll="True"
+                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                     MouseDoubleClick="PlaylistListBox_MouseDoubleClick">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel>
-                                <TextBlock Text="{Binding Title}" TextWrapping="Wrap" Foreground="White" />
-                                <local:AddToPlaylistButton />
-                            </StackPanel>
+                            <Grid Margin="4">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <Image Width="80" Height="45" Stretch="Uniform" Margin="0,0,8,0"
+                                       Source="{Binding Converter={StaticResource BoundedImageConverter}, ConverterParameter=160}" />
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{Binding Title}" TextWrapping="Wrap" Foreground="White" />
+                                    <local:AddToPlaylistButton />
+                                </StackPanel>
+                            </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
@@ -127,7 +141,8 @@
                     IsMoveToPointEnabled="True"
                     SmallChange="5" />
 
-                <Grid Grid.Row="1" Margin="12,4,12,8">
+                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <Grid Margin="12,4,12,8" MinWidth="420">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -137,33 +152,34 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Button x:Name="PreviousButton" Style="{StaticResource VideoIconButtonStyle}" Width="41" Height="41" Click="Previous_Click" ToolTip="Previous video">
+                    <Button x:Name="PreviousButton" Style="{StaticResource VideoIconButtonStyle}" Width="41" Height="41" Click="Previous_Click" ToolTip="{loc:Loc Source='Previous video'}">
                         <Image Source="/Assets/icons/prev.png" Width="20" Height="20" />
                     </Button>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="9,0,0,0">
-                        <Button Style="{StaticResource VideoIconButtonStyle}" Width="41" Height="41" Click="SeekBack_Click" ToolTip="Back 5 seconds">
+                        <Button Style="{StaticResource VideoIconButtonStyle}" Width="41" Height="41" Click="SeekBack_Click" ToolTip="{loc:Loc Source='Back 5 seconds'}">
                             <Image Source="/Assets/icons/rwd.png" Width="20" Height="20" />
                         </Button>
                         <Button Style="{StaticResource VideoIconButtonStyle}" Width="45" Height="45" Margin="9,0,0,0" Click="PlayPause_Click">
                             <Image x:Name="PlayPauseIcon" Source="/Assets/icons/pause.png" Width="22" Height="22" />
                         </Button>
-                        <Button Style="{StaticResource VideoIconButtonStyle}" Width="41" Height="41" Margin="9,0,0,0" Click="SeekForward_Click" ToolTip="Forward 5 seconds">
+                        <Button Style="{StaticResource VideoIconButtonStyle}" Width="41" Height="41" Margin="9,0,0,0" Click="SeekForward_Click" ToolTip="{loc:Loc Source='Forward 5 seconds'}">
                             <Image Source="/Assets/icons/fwd.png" Width="20" Height="20" />
                         </Button>
                     </StackPanel>
 
-                    <Button x:Name="NextButton" Style="{StaticResource VideoIconButtonStyle}" Grid.Column="2" Width="41" Height="41" HorizontalAlignment="Left" Margin="13,0,0,0" Click="Next_Click" ToolTip="Next video">
+                    <Button x:Name="NextButton" Style="{StaticResource VideoIconButtonStyle}" Grid.Column="2" Width="41" Height="41" HorizontalAlignment="Left" Margin="13,0,0,0" Click="Next_Click" ToolTip="{loc:Loc Source='Next video'}">
                         <Image Source="/Assets/icons/next.png" Width="20" Height="20" />
                     </Button>
 
-                    <Button Grid.Column="3" Width="41" Height="41" Margin="5,0,0,0" Click="Subtitle_Click" ToolTip="Subtitles">
+                    <Button Grid.Column="3" Width="41" Height="41" Margin="5,0,0,0" Click="Subtitle_Click" ToolTip="{loc:Loc Source='Subtitles'}">
                         <ui:FontIcon x:Name="SubtitleIcon" FontFamily="Segoe MDL2 Assets" FontSize="16" Glyph="&#xED1E;" />
                     </Button>
 
-                    <Button x:Name="VolumeButton" Grid.Column="4" Width="41" Height="41" Margin="5,0,0,0" Click="Volume_Click" ToolTip="Volume">
+                    <Button x:Name="VolumeButton" Grid.Column="4" Width="41" Height="41" Margin="5,0,0,0" Click="Volume_Click" ToolTip="{loc:Loc Source='Volume'}">
                         <ui:FontIcon x:Name="VolumeIcon" FontFamily="Segoe MDL2 Assets" FontSize="16" Glyph="&#xE995;" />
                     </Button>
 
@@ -186,7 +202,7 @@
                         </Border>
                     </Popup>
 
-                    <Button x:Name="InfoButton" Grid.Column="5" Width="41" Height="41" Margin="5,0,0,0" Click="Info_Click" ToolTip="Video info">
+                    <Button x:Name="InfoButton" Grid.Column="5" Width="41" Height="41" Margin="5,0,0,0" Click="Info_Click" ToolTip="{loc:Loc Source='Video info'}">
                         <ui:FontIcon FontFamily="Segoe MDL2 Assets" FontSize="16" Glyph="&#xE946;" />
                     </Button>
 
@@ -204,14 +220,47 @@
                         </Border>
                     </Popup>
 
-                    <Button Grid.Column="6" Width="41" Height="41" Margin="13,0,0,0" Click="Playlist_Click" ToolTip="Playlist">
+                    <Button x:Name="QualityButton" Grid.Column="6" Width="41" Height="41" Margin="5,0,0,0" Click="Quality_Click" ToolTip="{loc:Loc Source='Playback quality'}">
+                        <ui:FontIcon FontFamily="Segoe MDL2 Assets" FontSize="16" Glyph="&#xE713;" />
+                    </Button>
+
+                    <Popup x:Name="QualityPopup" PlacementTarget="{Binding ElementName=QualityButton}"
+                           Placement="Top" StaysOpen="False" AllowsTransparency="True">
+                        <Border x:Name="QualityPopupBorder" Background="#EE1E1E1E" Padding="12" CornerRadius="4" MaxWidth="260">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <TextBlock Text="{loc:Loc Source='Playback quality'}" Foreground="White" FontWeight="SemiBold" />
+                                <TextBlock Text="{loc:Loc Source='Video'}" Foreground="White" Margin="0,8,0,4" />
+                                <ComboBox x:Name="VideoQualityComboBox">
+                                    <ComboBoxItem Content="480p" Tag="480" />
+                                    <ComboBoxItem Content="720p" Tag="720" />
+                                    <ComboBoxItem Content="1080p" Tag="1080" />
+                                    <ComboBoxItem Content="1440p" Tag="1440" />
+                                    <ComboBoxItem Content="2160p" Tag="2160" />
+                                    <ComboBoxItem Content="{loc:Loc Source='Best available'}" Tag="0" />
+                                </ComboBox>
+                                <TextBlock Text="{loc:Loc Source='Audio'}" Foreground="White" Margin="0,8,0,4" />
+                                <ComboBox x:Name="AudioQualityComboBox">
+                                    <ComboBoxItem Content="128 kbps" Tag="128" />
+                                    <ComboBoxItem Content="256 kbps" Tag="256" />
+                                </ComboBox>
+                                <TextBlock x:Name="QualityActualText" Foreground="#CCFFFFFF" TextWrapping="Wrap" Margin="0,8,0,0" />
+                                <TextBlock Text="{loc:Loc Source='Applies to this video. The nearest compatible video and AAC quality may differ.'}" Foreground="#CCFFFFFF" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                <Button x:Name="ApplyQualityButton" Content="{loc:Loc Source='Apply to current video'}" Margin="0,10,0,0" Click="ApplyQuality_Click" />
+                            </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Popup>
+
+                    <Button Grid.Column="7" Width="41" Height="41" Margin="13,0,0,0" Click="Playlist_Click" ToolTip="{loc:Loc Source='Playlist'}">
                         <ui:FontIcon FontFamily="Segoe MDL2 Assets" FontSize="16" Glyph="&#xE8FD;" />
                     </Button>
 
-                    <Button Grid.Column="7" Width="41" Height="41" Margin="9,0,0,0" Click="FullScreen_Click" ToolTip="Fullscreen">
+                    <Button Grid.Column="8" Width="41" Height="41" Margin="9,0,0,0" Click="FullScreen_Click" ToolTip="{loc:Loc Source='Fullscreen'}">
                         <ui:FontIcon x:Name="FullScreenIcon" FontFamily="Segoe MDL2 Assets" FontSize="16" Glyph="&#xE740;" />
                     </Button>
                 </Grid>
+                </ScrollViewer>
             </Grid>
         </Border>
     </Grid>

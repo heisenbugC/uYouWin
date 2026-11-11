@@ -8,6 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using uYouWin.Models;
+using Windows.Foundation.Metadata;
+using Windows.Media.Core;
 
 namespace uYouWin.Services.Playback
 {
@@ -62,8 +64,9 @@ namespace uYouWin.Services.Playback
                 throw new InvalidOperationException(
                     "yt-dlp returned no video information.");
 
+            bool allowAv1 = await IsAv1DecoderAvailableAsync(cancellationToken);
             YtDlpFormat videoFormat =
-                SelectVideoFormat(info, settings);
+                SelectVideoFormat(info, settings, allowAv1);
 
             YtDlpFormat audioFormat =
                 SelectAudioFormat(info, settings);
@@ -71,7 +74,7 @@ namespace uYouWin.Services.Playback
             if (videoFormat == null)
             {
                 throw new InvalidOperationException(
-                    "No compatible H.264 video format is available.");
+                    "No compatible video format is available.");
             }
 
             if (audioFormat == null)
@@ -80,6 +83,19 @@ namespace uYouWin.Services.Playback
                     "No compatible AAC audio format is available.");
             }
 
+            PlaybackResource resource = CreateResource(info, videoFormat, audioFormat);
+            if (IsUsableAv1Video(videoFormat))
+            {
+                YtDlpFormat fallback = SelectVideoFormat(info, settings);
+                if (fallback != null)
+                    resource.CompatibilityFallback = CreateResource(info, fallback, audioFormat);
+            }
+            return resource;
+        }
+
+        private static PlaybackResource CreateResource(
+            YtDlpVideoInfo info, YtDlpFormat videoFormat, YtDlpFormat audioFormat)
+        {
             return new PlaybackResource
             {
                 Type = PlaybackResourceType.DirectStreams,
@@ -117,9 +133,17 @@ namespace uYouWin.Services.Playback
             YtDlpVideoInfo info,
             PlaybackSettings settings)
         {
+            return SelectVideoFormat(info, settings, false);
+        }
+
+        private static YtDlpFormat SelectVideoFormat(
+            YtDlpVideoInfo info,
+            PlaybackSettings settings,
+            bool allowAv1)
+        {
             var usable = info.Formats
-                .Where(IsUsableH264Video)
-                .Where(f => f.Height.HasValue && f.Height.Value > 0)
+                .Where(f => IsUsableH264Video(f) || (allowAv1 && IsUsableAv1Video(f)))
+                .Where(f => GetVideoResolution(f) > 0)
                 .ToList();
 
             if (usable.Count == 0)
@@ -128,20 +152,32 @@ namespace uYouWin.Services.Playback
             if (settings.MaxVideoHeight > 0 && settings.MaxVideoHeight < 8000)
             {
                 var capped = usable
-                    .Where(f => f.Height.Value <= settings.MaxVideoHeight)
+                    .Where(f => GetVideoResolution(f) <= settings.MaxVideoHeight)
                     .ToList();
 
                 if (capped.Count > 0)
                     usable = capped;
                 else
-                    return usable.OrderBy(f => f.Height.Value).First();
+                    return usable.OrderBy(GetVideoResolution).First();
             }
 
             return usable
-                .OrderByDescending(f => f.Height.Value)
+                .OrderByDescending(GetVideoResolution)
                 .ThenByDescending(f => f.Fps ?? 0)
+                .ThenByDescending(IsUsableH264Video)
                 .ThenByDescending(f => f.Tbr ?? 0)
                 .FirstOrDefault();
+        }
+
+        private static int GetVideoResolution(YtDlpFormat format)
+        {
+            if (format == null || !format.Height.HasValue || format.Height.Value <= 0)
+                return 0;
+
+            int height = format.Height.Value;
+            return format.Width.HasValue && format.Width.Value > 0
+                ? Math.Min(format.Width.Value, height)
+                : height;
         }
 
         private static YtDlpFormat SelectAudioFormat(
@@ -241,6 +277,60 @@ namespace uYouWin.Services.Playback
             }
 
             return tracks;
+        }
+
+        private async Task<bool> IsAv1DecoderAvailableAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (!ApiInformation.IsTypePresent("Windows.Media.Core.CodecQuery"))
+                    return false;
+
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                {
+                    timeout.CancelAfter(TimeSpan.FromSeconds(2));
+                    var codecs = await new CodecQuery().FindAllAsync(
+                        CodecKind.Video, CodecCategory.Decoder,
+                        "31305641-0000-0010-8000-00aa00389b71").AsTask(timeout.Token);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return codecs.Count > 0;
+                }
+            }
+            catch (Exception)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return false;
+            }
+        }
+
+        private static bool IsUsableAv1Video(YtDlpFormat format)
+        {
+            if (format == null || string.IsNullOrWhiteSpace(format.Vcodec))
+                return false;
+
+            string[] codec = format.Vcodec.Split('.');
+            if (codec.Length < 4 || !string.Equals(codec[0], "av01", StringComparison.OrdinalIgnoreCase) ||
+                codec[1] != "0" || codec[3] != "08")
+                return false;
+
+            int level;
+            string levelTier = codec[2];
+            if (levelTier.Length != 3 || !int.TryParse(levelTier.Substring(0, 2), out level) ||
+                level < 0 || level > 23 || (levelTier[2] != 'M' && levelTier[2] != 'H') ||
+                (level <= 7 && levelTier[2] == 'H'))
+                return false;
+
+            // Optional fields describe monochrome and chroma sampling; reject unsupported values.
+            if ((codec.Length > 4 && codec[4] != "0") ||
+                (codec.Length > 5 && codec[5] != "110" && codec[5] != "111" && codec[5] != "112"))
+                return false;
+
+            return !string.IsNullOrWhiteSpace(format.Url) &&
+                string.Equals(format.Acodec, "none", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(format.Ext, "mp4", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(format.Protocol, "https", StringComparison.OrdinalIgnoreCase) &&
+                format.HasDrm != true;
         }
 
         private static bool IsUsableH264Video(

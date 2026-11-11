@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using uYouWin.Models;
@@ -91,6 +92,27 @@ namespace uYouWin.Services.Library
             }
 
             return Task.CompletedTask;
+        }
+
+        public Task<bool> TryAddPlaylistAsync(Playlist playlist, CancellationToken cancellationToken)
+        {
+            if (playlist == null)
+                throw new ArgumentNullException(nameof(playlist));
+            if (string.IsNullOrWhiteSpace(playlist.Id))
+                throw new ArgumentException("A playlist ID is required.", nameof(playlist));
+
+            lock (_gate)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                List<Playlist> items = LoadList<Playlist>("playlists.json");
+                if (items.Any(item => string.Equals(item.Id, playlist.Id, StringComparison.Ordinal)))
+                    return Task.FromResult(false);
+
+                cancellationToken.ThrowIfCancellationRequested();
+                items.Add(playlist);
+                SaveList("playlists.json", items);
+                return Task.FromResult(true);
+            }
         }
 
         public Task SavePlaylistAsync(Playlist playlist)

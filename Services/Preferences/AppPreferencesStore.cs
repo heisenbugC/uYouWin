@@ -3,6 +3,7 @@ using System.IO;
 using Newtonsoft.Json;
 using uYouWin.Models;
 using uYouWin.Services.Storage;
+using uYouWin.Services.Localization;
 
 namespace uYouWin.Services.Preferences
 {
@@ -11,6 +12,7 @@ namespace uYouWin.Services.Preferences
     /// </summary>
     internal static class AppPreferencesStore
     {
+        private static readonly object SyncRoot = new object();
         private static string FilePath
         {
             get
@@ -22,6 +24,11 @@ namespace uYouWin.Services.Preferences
 
         public static AppPreferences Load()
         {
+            lock (SyncRoot) return LoadCore();
+        }
+
+        private static AppPreferences LoadCore()
+        {
             try
             {
                 if (!File.Exists(FilePath))
@@ -32,7 +39,9 @@ namespace uYouWin.Services.Preferences
                 AppPreferences preferences =
                     JsonConvert.DeserializeObject<AppPreferences>(json);
 
-                return preferences ?? new AppPreferences();
+                preferences = preferences ?? new AppPreferences();
+                preferences.AppLanguage = LocalizationService.NormalizeLanguage(preferences.AppLanguage);
+                return preferences;
             }
             catch
             {
@@ -44,6 +53,33 @@ namespace uYouWin.Services.Preferences
         {
             if (preferences == null)
                 throw new ArgumentNullException(nameof(preferences));
+
+            lock (SyncRoot) SaveCore(preferences);
+        }
+
+        public static void SaveLanguage(string language)
+        {
+            lock (SyncRoot)
+            {
+                AppPreferences preferences = LoadCore();
+                preferences.AppLanguage = LocalizationService.NormalizeLanguage(language);
+                SaveCore(preferences);
+            }
+        }
+
+        public static void SaveRecommendationRegion(string region)
+        {
+            lock (SyncRoot)
+            {
+                AppPreferences preferences = LoadCore();
+                preferences.RecommendationRegion = region ?? string.Empty;
+                SaveCore(preferences);
+            }
+        }
+
+        private static void SaveCore(AppPreferences preferences)
+        {
+            preferences.AppLanguage = LocalizationService.NormalizeLanguage(preferences.AppLanguage);
 
             string filePath = FilePath;
 
@@ -59,7 +95,19 @@ namespace uYouWin.Services.Preferences
                 preferences,
                 Formatting.Indented);
 
-            File.WriteAllText(filePath, json);
+            string temporaryPath = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporaryPath, json);
+                if (File.Exists(filePath))
+                    File.Replace(temporaryPath, filePath, null);
+                else
+                    File.Move(temporaryPath, filePath);
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            }
         }
     }
 }

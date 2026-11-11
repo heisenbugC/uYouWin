@@ -17,6 +17,7 @@ namespace uYouWin.Models
         public string Description { get; set; }
 
         public string ThumbnailUrl { get; set; }
+        public string BannerUrl { get; set; }
 
         public string WebUrl { get; set; }
         public DateTime? PublishedAt { get; set; }

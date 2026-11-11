@@ -1,6 +1,7 @@
-﻿<Page x:Class="uYouWin.Views.PlaylistPage"
+<Page x:Class="uYouWin.Views.PlaylistPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:loc="clr-namespace:uYouWin.Services.Localization"
       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
       xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
       xmlns:local="clr-namespace:uYouWin.Views"
@@ -8,6 +9,9 @@
       d:DesignHeight="450" d:DesignWidth="800"
       Title="PlaylistPage">
 
+    <Page.Resources>
+        <local:BoundedImageConverter x:Key="BoundedImageConverter" />
+    </Page.Resources>
     <Grid Margin="32">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -16,35 +20,68 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-            <TextBlock x:Name="PlaylistsTitle" Grid.Row="0" Text="Playlists" FontSize="28" Margin="0,0,0,16"
+            <TextBlock x:Name="PlaylistsTitle" Grid.Row="0" Text="{loc:Loc Source='Playlists'}" FontSize="28" Margin="0,0,0,16"
                        Visibility="Visible" HorizontalAlignment="Left"
                        Foreground="{DynamicResource SystemControlForegroundBaseHighBrush}" />
             <WrapPanel Grid.Row="1">
                 <TextBox x:Name="PlaylistName" Width="180" Margin="0,0,8,0" />
-                <Button Content="Create" Click="Create_Click" />
-                <Button Content="Rename" Click="Rename_Click" Margin="8,0" />
-                <Button Content="Delete" Click="Delete_Click" />
+                <Button Content="{loc:Loc Source='Create'}" Click="Create_Click" />
+                <Button Content="{loc:Loc Source='Rename'}" Click="Rename_Click" Margin="8,0" />
+                <Button Content="{loc:Loc Source='Delete'}" Click="Delete_Click" />
             </WrapPanel>
             <WrapPanel Grid.Row="2" Margin="0,8">
-                <Button x:Name="AddVideoButton" Content="Add playing video" Click="AddVideo_Click" />
-                <Button Content="Remove video" Margin="8,0" Click="RemoveVideo_Click" />
-                <Button Content="Move up" Click="MoveUp_Click" />
-                <Button Content="Move down" Margin="8,0" Click="MoveDown_Click" />
+                <Button x:Name="AddVideoButton" Content="{loc:Loc Source='Add playing video'}" Click="AddVideo_Click" />
+                <Button Content="{loc:Loc Source='Remove video'}" Margin="8,0" Click="RemoveVideo_Click" />
+                <Button x:Name="MoveUpButton" Content="{loc:Loc Source='Move up'}" Click="MoveUp_Click" />
+                <Button x:Name="MoveDownButton" Content="{loc:Loc Source='Move down'}" Margin="8,0" Click="MoveDown_Click" />
             </WrapPanel>
             <TextBlock x:Name="StatusText" Grid.Row="3" TextWrapping="Wrap" />
             <Grid Grid.Row="4">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
-                <ListBox x:Name="PlaylistsList" DisplayMemberPath="Title" SelectionChanged="PlaylistsList_SelectionChanged" />
-                <ListBox x:Name="VideosList" Grid.Column="1" MouseDoubleClick="VideosList_MouseDoubleClick" Margin="8,0,0,0">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="{loc:Loc Source='Sort by'}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ComboBox x:Name="PlaylistSortComboBox" SelectedValuePath="Tag" SelectedIndex="0" SelectionChanged="PlaylistSortComboBox_SelectionChanged" AutomationProperties.Name="{loc:Loc Source='Sort playlists by'}">
+                            <ComboBoxItem Tag="saved" Content="{loc:Loc Source='Saved order'}" />
+                            <ComboBoxItem Tag="name-asc" Content="{loc:Loc Source='Name A-Z'}" />
+                            <ComboBoxItem Tag="name-desc" Content="{loc:Loc Source='Name Z-A'}" />
+                        </ComboBox>
+                    </WrapPanel>
+                    <ListBox x:Name="PlaylistsList" Grid.Row="1" DisplayMemberPath="Title" SelectionChanged="PlaylistsList_SelectionChanged" />
+                </Grid>
+                <Grid Grid.Column="1" Margin="8,0,0,0">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="{loc:Loc Source='Sort by'}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ComboBox x:Name="VideoSortComboBox" SelectedValuePath="Tag" SelectedIndex="0" SelectionChanged="VideoSortComboBox_SelectionChanged" AutomationProperties.Name="{loc:Loc Source='Sort videos by'}">
+                            <ComboBoxItem Tag="saved" Content="{loc:Loc Source='Saved order'}" />
+                            <ComboBoxItem Tag="title-asc" Content="{loc:Loc Source='Title A-Z'}" />
+                            <ComboBoxItem Tag="title-desc" Content="{loc:Loc Source='Title Z-A'}" />
+                            <ComboBoxItem Tag="channel-asc" Content="{loc:Loc Source='Channel A-Z'}" />
+                            <ComboBoxItem Tag="channel-desc" Content="{loc:Loc Source='Channel Z-A'}" />
+                        </ComboBox>
+                    </WrapPanel>
+                <ListBox x:Name="VideosList" Grid.Row="1" MouseDoubleClick="VideosList_MouseDoubleClick"
+                         HorizontalContentAlignment="Stretch" VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Margin="8">
-                                <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
-                                <local:AddToPlaylistButton />
-                            </StackPanel>
+                            <Grid Margin="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <Image Width="140" Height="80" Stretch="Uniform" Margin="0,0,12,0"
+                                       Source="{Binding Converter={StaticResource BoundedImageConverter}, ConverterParameter=280}" />
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding ChannelTitle}" TextWrapping="Wrap" />
+                                    <local:AddToPlaylistButton />
+                                </StackPanel>
+                            </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
+                </Grid>
             </Grid>
     </Grid>
 </Page>

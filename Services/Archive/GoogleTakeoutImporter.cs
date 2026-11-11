@@ -107,11 +107,8 @@ namespace uYouWin.Services.Archive
             int urlColumn = 1;
             int titleColumn = 2;
 
-            if (IsHeader(rows[0]))
+            if (TryGetSubscriptionHeader(rows[0], out idColumn, out urlColumn, out titleColumn))
             {
-                idColumn = FindColumn(rows[0], "channel id", "channelid", "id");
-                urlColumn = FindColumn(rows[0], "channel url", "url");
-                titleColumn = FindColumn(rows[0], "channel title", "channel name", "title", "name");
                 start = 1;
             }
 
@@ -139,6 +136,42 @@ namespace uYouWin.Services.Archive
             }
 
             return results;
+        }
+
+        private static bool TryGetSubscriptionHeader(
+            string[] row, out int idColumn, out int urlColumn, out int titleColumn)
+        {
+            idColumn = 0;
+            urlColumn = 1;
+            titleColumn = 2;
+
+            if (row == null)
+                return false;
+
+            int detectedId = FindColumn(row,
+                "channel id", "channelid", "id", "频道 ID", "頻道 ID");
+            int detectedUrl = FindColumn(row,
+                "channel url", "url", "频道网址", "頻道網址", "频道链接",
+                "頻道連結", "频道 URL", "頻道 URL");
+            int detectedTitle = FindColumn(row,
+                "channel title", "channel name", "title", "name", "频道标题",
+                "頻道標題", "频道名称", "頻道名稱", "频道名称/标题", "頻道名稱/標題");
+
+            int distinctCategories = 0;
+            if (detectedId >= 0)
+                distinctCategories++;
+            if (detectedUrl >= 0 && detectedUrl != detectedId)
+                distinctCategories++;
+            if (detectedTitle >= 0 && detectedTitle != detectedId && detectedTitle != detectedUrl)
+                distinctCategories++;
+
+            if (distinctCategories < 2)
+                return false;
+
+            idColumn = detectedId;
+            urlColumn = detectedUrl;
+            titleColumn = detectedTitle;
+            return true;
         }
 
         private static List<HistoryEntry> ParseWatchHistory(string path)

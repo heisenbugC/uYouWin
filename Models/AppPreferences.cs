@@ -7,11 +7,13 @@ namespace uYouWin.Models
     public class AppPreferences
     {
         public string RecommendationRegion { get; set; }
+        public string AppLanguage { get; set; }
 
 
         public AppPreferences()
         {
             RecommendationRegion = string.Empty;
+            AppLanguage = "en";
         }
     }
 }
